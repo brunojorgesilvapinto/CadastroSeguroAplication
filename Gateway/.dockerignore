@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+.env
+.env.*
+*.pem
+*.pfx
+*segredo*
+*secret*
+**/.vs/
