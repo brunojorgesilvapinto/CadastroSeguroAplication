@@ -54,18 +54,14 @@ O endpoint de criação exige JWT de serviço válido; não incluir token verdad
 
 ## Kubernetes
 
-Os arquivos em `manifestos/kubernetes/` implantam somente a API e seu Service interno `ClusterIP`; não provisionam MySQL. O Deployment base usa duas réplicas, a imagem local `usuarios-api:etapa-09`, execução sem privilégios, filesystem somente leitura e limites iniciais de CPU/memória. Antes do deploy real, substitua a imagem por artefato versionado no registry do ambiente e ajuste recursos/hostnames para o cluster.
+Usuarios tem namespace e MySQL próprios e atende HTTPS pelo Service `usuarios-api:443`. O JWKS é consultado por HTTPS em `https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json`; a CA e os SANs são necessários e a validação TLS permanece habilitada.
 
-Provisionar externamente o Secret `usuarios-api-secrets` com as chaves `ConnectionStrings__Usuarios`, `AutenticacaoServico__Emissor`, `AutenticacaoServico__Audiencia`, `AutenticacaoServico__ClienteId`, `AutenticacaoServico__EnderecoJwks` e `CertificadoTlsSenha`; e o Secret `usuarios-api-tls` com o arquivo PFX na chave `certificado.pfx`. O manifesto não contém Secret preenchido. O certificado precisa ter SAN para o DNS do Service e a cadeia precisa ser confiável pelo serviço chamador. O ConfigMap versionado contém hostnames internos, porta HTTP/HTTPS e caminhos públicos; ajuste `AllowedHosts`, SAN e cabeçalhos `Host` das probes juntos quando namespace/nome DNS mudar. O Service publica HTTPS na porta 443 para Kestrel na 8443.
+O runbook em [GUIA_EXECUCAO_COMPLETA.md](../../GUIA_EXECUCAO_COMPLETA.md), seção 11, contém as chaves dos Secrets, configuração do banco exclusivo, importação sem apagar volumes locais, migrations antes dos Deployments, testes e comandos PowerShell. A API não executa migrations no startup; JWKS não altera liveness/readiness.
 
-Antes de provisionar o Secret, alinhe `iss`, `aud`, `sub` permitido e endereço JWKS com a configuração da Identidade. O valor de `ConnectionStrings__Usuarios` aponta exclusivamente ao banco lógico próprio de Usuários; não reutilize a cadeia da Identidade.
-
-Aplicar migrations por etapa controlada de CI/operação antes de tornar a nova versão pronta, usando a ferramenta local `dotnet-ef` e a cadeia fornecida pelo gerenciador externo. A API e as réplicas não executam migrations no startup. Readiness verifica conexão, histórico de migrations e estrutura essencial através do Repository; indisponibilidade de JWKS não afeta liveness, readiness nem reinicia pods.
-
-Validar a sintaxe/schema contra contexto autorizado em modo dry-run antes de qualquer aplicação real:
+Renderize sem aplicar:
 
 ```powershell
-kubectl apply --dry-run=server --validate=true -f manifestos/kubernetes/
+kubectl kustomize 'C:\Dev\AplicacaoCadastro\Usuarios\manifestos\kubernetes'
 ```
 
-O Service é interno; ingress/roteamento externo fica a cargo da configuração de rede aprovada. A aplicação real requer provisionar o Secret e a imagem no cluster; não executar `kubectl apply` de produção sem esses pré-requisitos e autorização operacional.
+Nenhum objeto foi aplicado nesta preparação.

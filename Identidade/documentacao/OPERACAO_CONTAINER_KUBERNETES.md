@@ -74,32 +74,14 @@ dotnet ef database update --project codigo-fonte/Identidade.Infraestrutura/Ident
 
 ## Kubernetes
 
-Os manifestos em `manifestos/kubernetes/` implantam somente a API, com duas réplicas, Service `ClusterIP`, rolling update, probes, recursos e contexto de segurança não privilegiado. O MySQL é externo ao deployment da API e deve ser provisionado pelo ambiente proprietário do banco.
+Os manifestos atuais mantêm Identidade em namespace próprio, MySQL independente (StatefulSet/PVC) e Service HTTPS `identidade-api:443`. A integração direta usa `https://usuarios-api.usuarios.svc.cluster.local/`; JWKS também é servido somente por HTTPS, e Usuarios confia na CA montada no Pod. Migrations não são executadas no startup.
 
-Provisionar, fora do repositório e usando o gerenciador de segredos do cluster:
+O runbook principal está em [GUIA_EXECUCAO_COMPLETA.md](../../GUIA_EXECUCAO_COMPLETA.md), seção 11. Ele documenta SAN/CA, Secrets e seus arquivos, conexão ao MySQL próprio, preservação dos volumes locais, ordem de migration/deploy e testes. O PFX TLS é separado do certificado de Data Protection e os PEMs privados existentes permanecem externos.
 
-- Secret `identidade-conexao-mysql`, chave `cadeia-conexao`.
-- Secret `identidade-segredos`, chaves `chave-impressao-digital`, `senha-certificado-protecao`, `usuarios-emissor`, `usuarios-audiencia`, `usuarios-cliente-id`, `usuarios-chave-privada-kid` e `token-acesso-chave-privada-kid`.
-- Secret `identidade-material-criptografico`, chaves de arquivo `certificado-protecao.pfx`, `chave-servico-usuarios.pem` e `chave-token-acesso.pem`.
-
-Os três materiais binários são montados somente leitura em `/run/segredos`. Nunca criar ou versionar objetos Secret preenchidos com valores. Provisionar também o `Usuarios__EnderecoBase` no ConfigMap do ambiente; está vazio deliberadamente neste exemplo pois não há API de Usuários no workspace. Valores públicos anteriores de `kid` e respectivos caminhos PEM podem ser acrescentados à configuração de rotação.
-
-O ConfigMap de exemplo restringe `AllowedHosts` aos nomes DNS do Service. Ajuste a lista para o DNS real de cada ambiente, sem wildcard em produção. Se houver Ingress/gateway, cadastre os endereços ou CIDRs confiáveis em `Proxies__EnderecosConfiaveis` e valide que ele envia os headers encaminhados simétricos. A limitação de requisições também usa o MySQL compartilhado, portanto indisponibilidade do banco impede que requisições limitadas avancem.
-
-Exemplo de validação de sintaxe e aplicação em um namespace dedicado já provisionado:
+Renderize sem aplicar:
 
 ```powershell
-kubectl apply --dry-run=client -f manifestos/kubernetes/
-kubectl apply -n identidade -f manifestos/kubernetes/
-kubectl rollout status -n identidade deployment/identidade-api
-kubectl get -n identidade deployment,pods,service
+kubectl kustomize 'C:\Dev\AplicacaoCadastro\Identidade\manifestos\kubernetes'
 ```
 
-`/health/live` verifica somente o processo; `/health/ready` usa o Repository para confirmar conectividade MySQL e ausência de migrations pendentes, sem aplicar migrations, com timeout configurado. A resposta não expõe detalhes internos. Antes de declarar pods prontos, provisionar MySQL e aplicar migrations. O provider oficial Oracle permanece configurado e nenhum banco de outro serviço é implantado por estes manifestos. O `BackgroundService` opera em múltiplas réplicas por meio dos leases persistidos no MySQL.
-
-## Validação e limitações
-
-- A imagem usa build multi-stage .NET 10, usuário não privilegiado, runtime ASP.NET e verificação de saúde HTTP.
-- A conexão à API de Usuários é configurada externamente; sua ausência no workspace impede validar o fluxo entre microsserviços.
-- O key ring de Data Protection em produção é compartilhado por EF Core/MySQL e protegido pelo certificado externo.
-- A API não aplica migrations automaticamente. O provisionamento do schema deve ocorrer antes de declarar readiness operacional completa.
+`/health/live` verifica o processo; `/health/ready` valida MySQL/schema. Nenhum recurso foi aplicado nesta preparação.

@@ -30,12 +30,9 @@ spec:
           type: RuntimeDefault
       containers:
         - name: usuarios-api
-          image: usuarios-api:etapa-09
-          imagePullPolicy: IfNotPresent
+          image: cadastro-seguro/usuarios:local
+          imagePullPolicy: Never
           ports:
-            - name: http
-              containerPort: 8080
-              protocol: TCP
             - name: https
               containerPort: 8443
               protocol: TCP
@@ -77,6 +74,9 @@ spec:
             - name: certificado-tls
               mountPath: /run/secrets
               readOnly: true
+            - name: ca-confiavel
+              mountPath: /run/ca
+              readOnly: true
             - name: temporarios
               mountPath: /tmp
           startupProbe:
@@ -86,7 +86,7 @@ spec:
               scheme: HTTPS
               httpHeaders:
                 - name: Host
-                  value: usuarios-api
+                  value: usuarios-api.usuarios.svc.cluster.local
             periodSeconds: 5
             timeoutSeconds: 2
             failureThreshold: 24
@@ -97,7 +97,7 @@ spec:
               scheme: HTTPS
               httpHeaders:
                 - name: Host
-                  value: usuarios-api
+                  value: usuarios-api.usuarios.svc.cluster.local
             periodSeconds: 15
             timeoutSeconds: 2
             failureThreshold: 3
@@ -108,7 +108,7 @@ spec:
               scheme: HTTPS
               httpHeaders:
                 - name: Host
-                  value: usuarios-api
+                  value: usuarios-api.usuarios.svc.cluster.local
             periodSeconds: 10
             timeoutSeconds: 4
             failureThreshold: 3
@@ -136,3 +136,10 @@ spec:
         - name: temporarios
           emptyDir:
             sizeLimit: 64Mi
+        - name: ca-confiavel
+          secret:
+            secretName: laboratorio-ca
+            defaultMode: 0444
+            items:
+              - key: ca.crt
+                path: ca.crt

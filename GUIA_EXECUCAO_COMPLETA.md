@@ -536,63 +536,369 @@ docker volume rm dados-mysql-identidade dados-mysql-usuarios
 
 **Limite do modo integrado em containers:** os Compose são independentes e nenhum anexa o outro à mesma rede. Além disso, Usuarios rejeita JWKS HTTP salvo Development com opt-in e destino loopback; `host.docker.internal` não é loopback dentro do container. O fluxo que permite testar a plataforma completa sem alterar configuração é executar as três APIs no host (seção 7), com somente os bancos em containers. Não afirme que os três Compose formam por si só uma plataforma comunicante.
 
-## 11. Kubernetes e Istio — etapa futura separada
+## 11. Kubernetes e Istio
 
-Não há `Namespace`, Secret preenchido, banco ou recursos Istio no workspace. Manifestos atuais criam apenas APIs, ConfigMaps e Services internos. Nenhum manifesto foi aplicado nesta tarefa. Configure imagens reais/versões e secrets no ambiente autorizado antes de aplicar.
+O runbook abaixo é a sequência única para o laboratório `kind`. Os manifestos podem ser renderizados sem cluster. **Nenhum manifesto foi aplicado por este guia.** O `Deployment` das APIs só deve ser aplicado depois que os bancos tiverem sido restaurados e suas migrations controladas concluídas; por isso a implantação é intencionalmente dividida em fases, em vez de iniciar Pods antes do schema.
 
-### 11.1. Recursos encontrados e pré-requisitos
+### 11.1. Arquitetura e Kustomize
 
-| Aplicação | ConfigMap | Deployment/Service | Imagem declarada | Banco/segredos fora dos manifestos |
-|---|---|---|---|---|
-| Gateway | `gateway-configuracao` | 2 réplicas; Service `ClusterIP` 80 → 8080 | `gateway-api:local` | Sem segredos/banco; destino base `http://identidade-api:80/` supõe DNS/namespace adequado |
-| Identidade | `identidade-configuracao` | 2 réplicas; Service `ClusterIP` 80 → 8080 | `aplicacao-cadastro/identidade-api:local` | MySQL externo; Secrets `identidade-conexao-mysql`, `identidade-segredos`, `identidade-material-criptografico`; Secret opcional `identidade-chaves-hmac` |
-| Usuarios | `usuarios-api-configuracao` | 2 réplicas; Service `ClusterIP` 443 → 8443 | `usuarios-api:etapa-09` | MySQL externo; Secrets `usuarios-api-secrets` e `usuarios-api-tls` |
+Cada serviço permanece independente e tem namespace próprio: `gateway`, `identidade` e `usuarios`. Gateway não possui banco. Identidade e Usuarios têm StatefulSet MySQL, Service e PVC independentes em seus namespaces. O PVC `local-path` é apropriado ao laboratório kind; os dados ficam nos nós Docker do kind e não sobrevivem à remoção do cluster, portanto mantenha backup externo. O MySQL local atual e seus volumes não são alterados.
 
-Identidade precisa de database próprio provisionado externamente e connection string `ConnectionStrings__Identidade`. Seu manifesto tem o `Usuarios__EnderecoBase` vazio e precisa ser preenchido. Usuarios precisa do próprio banco e as chaves `ConnectionStrings__Usuarios`, `AutenticacaoServico__Emissor`, `AutenticacaoServico__Audiencia`, `AutenticacaoServico__ClienteId`, `AutenticacaoServico__EnderecoJwks` e `CertificadoTlsSenha` no Secret `usuarios-api-secrets`; o Secret `usuarios-api-tls` contém `certificado.pfx`. Certificado TLS de Usuarios precisa de SAN para DNS do Service e cadeia confiável pelo chamador.
+Os três Services de APIs atendem **somente HTTPS** na porta 443 → container 8443. A Identidade chama Usuarios em `https://usuarios-api.usuarios.svc.cluster.local/`; Usuarios busca JWKS em `https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json`; YARP chama Identidade em `https://identidade-api.identidade.svc.cluster.local/`. Certificados de servidor têm SAN para esses FQDNs e a CA do laboratório é montada como confiável em cada consumidor (`SSL_CERT_FILE`). Validação TLS permanece habilitada. `AllowedHosts` e Host das probes usam os DNS dos Services; se houver host público/Ingress, inclua-o por overlay e mantenha a lista específica.
 
-### 11.2. Bloqueios de comunicação/TLS que precisam de decisão antes do deploy
-
-- Identidade declara Service apenas HTTP 80. Usuarios rejeita URL JWKS HTTP fora de Development, mesmo em cluster; não há TLS da Identidade nos manifestos atuais. Antes da integração de produção no cluster, forneça JWKS por endpoint HTTPS confiável ou implemente/configure TLS para o caminho Identidade → JWKS. Não habilite `PermitirHttpLocal` em Production.
-- A Identidade → Usuarios em produção deve usar HTTPS (Service Usuarios em 443/8443), com certificado válido/confiável para o DNS configurado. `Usuarios__EnderecoBase` está vazio no ConfigMap da Identidade.
-- Os manifestos não declaram namespaces. Os arquivos de documentação mencionam namespaces diferentes; os endereços devem ser FQDNs coerentes, por exemplo `usuarios-api.<namespace>.svc.cluster.local` e `identidade-api.<namespace>.svc.cluster.local`. Ajuste Gateway ConfigMap, URLs de integração, certificados/SAN, AllowedHosts e headers Host das probes em conjunto.
-- Gateway não tem Ingress e seu Service é ClusterIP. O salto atual Gateway → Identidade usa HTTP. Não exponha externamente sem borda TLS aprovada e configuração de proxies confiáveis. Istio sidecar não configura automaticamente TLS de aplicação/URL JWKS.
-- Não há regras Gateway/VirtualService/DestinationRule, labels de versões ou deployments v1/v2 para direcionamento. O exercício de tráfego entre versões requer recursos e imagens versionadas a serem planejados separadamente; não é comportamento presente.
-
-### 11.3. Validar, renderizar e aplicar somente quando autorizado
-
-Inspecione contexto e imagens; comandos de renderização não criam recursos:
+Imagens de API seguem `cadastro-seguro/<serviço>:local`, são carregadas no kind e usam `imagePullPolicy: Never`; não há publicação em registry. Dockerfiles existentes continuam em .NET 10. Há Kustomize por serviço, composição completa na raiz e overlay de laboratório:
 
 ```powershell
+Set-Location 'C:\Dev\AplicacaoCadastro'
+kubectl kustomize 'Gateway\manifestos\kubernetes'
+kubectl kustomize 'Identidade\manifestos\kubernetes'
+kubectl kustomize 'Usuarios\manifestos\kubernetes'
+kubectl kustomize '.'
+kubectl kustomize 'overlays\kind'
+```
+
+Os overlays herdam os manifestos-base e podem usar `patches` para hostnames, réplicas/recursos e armazenamento do ambiente sem duplicar manifests. Ao alterar DNS, atualize juntos `AllowedHosts`, SAN, URLs e probes; não copie o conteúdo dos manifestos-base.
+
+### 11.2. Sequência operacional do laboratório
+
+#### 1. Pré-requisitos
+
+Instale Docker Desktop com suporte a kind, `kind`, `kubectl`, OpenSSL, .NET SDK 10, `dotnet-ef` 10.0.12 e um cliente `docker`. Para criar o PVC, o cluster precisa de StorageClass `local-path` provisionada por um provisioner compatível com kind. Revise e instale o provisioner aprovado para o ambiente; os manifestos não instalam componentes de infraestrutura de terceiros.
+
+#### 2. Verificar kind e kubectl
+
+```powershell
+kind get clusters
+$cluster = 'cadastro-lab'
 kubectl config current-context
-kubectl kustomize 'C:\Dev\AplicacaoCadastro\Gateway\manifestos\kubernetes'
+kubectl cluster-info
 kubectl get nodes -o wide
-kubectl get namespaces
+kubectl get storageclass
 ```
 
-Gateway tem `kustomization.yaml`; Identidade e Usuarios não. Antes de qualquer aplicação real, provisionar namespaces, banco, imagens e Secrets com gerenciador apropriado. Verificar sintaxe client-side sem criar recursos:
+Se o cluster ainda não existir, crie-o uma vez com `kind create cluster --name $cluster`. Confirme que o contexto exibido é o cluster de laboratório e que `local-path` existe antes de seguir.
+
+#### 3. Preparar os bancos sem tocar nos volumes atuais
+
+Os Compose locais mantêm MySQL 8.4 separados e publicados apenas em loopback; Pods não usam `localhost` do Windows. Os manifestos criam bancos separados `identidade` e `usuarios` no cluster, cada um com seu PVC. Gere backup lógico externo de cada banco numa janela consistente, sem apagar nem modificar os containers/volumes de origem. Restringa acesso aos dumps, pois podem conter dados pessoais. Exemplo para Identidade (repita em `Usuarios` com `mysql-usuarios` e `usuarios`):
 
 ```powershell
-$namespaceExemplo = 'default'
-kubectl apply --dry-run=client --validate=true -n $namespaceExemplo -f 'C:\Dev\AplicacaoCadastro\Identidade\manifestos\kubernetes\'
-kubectl apply --dry-run=client --validate=true -n $namespaceExemplo -f 'C:\Dev\AplicacaoCadastro\Usuarios\manifestos\kubernetes\'
-kubectl apply --dry-run=client --validate=true -n $namespaceExemplo -f 'C:\Dev\AplicacaoCadastro\Gateway\manifestos\kubernetes\'
+Set-Location 'C:\Dev\AplicacaoCadastro\Identidade'
+$origem = (docker compose ps -q mysql-identidade).Trim()
+if (-not $origem) { throw 'Container MySQL de Identidade não está em execução.' }
+$dumpIdentidade = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\identidade.sql'
+New-Item -ItemType Directory -Force (Split-Path $dumpIdentidade) | Out-Null
+$comandoDump = 'docker exec {0} sh -c "MYSQL_PWD=$MYSQL_PASSWORD mysqldump --user=$MYSQL_USER --no-create-db --single-transaction --routines --triggers --databases identidade" > "{1}"' -f $origem, $dumpIdentidade
+& $env:ComSpec /d /c $comandoDump
+if ($LASTEXITCODE -ne 0) { throw 'Exportação do MySQL de Identidade falhou.' }
 ```
 
-`default` é somente um namespace de exemplo; altere `$namespaceExemplo` para o namespace efetivamente criado e autorizado. As pastas atuais não declaram um namespace. Dry-run server-side consulta cluster/API e não deve ser confundido com renderização offline. A aplicação real (cria/altera recursos) exige autorização, Secrets existentes, imagens acessíveis e banco migrado. Ordem operacional depois desses pré-requisitos: namespace/infra externa e secrets → ConfigMaps → Services/Deployments de Usuarios e Identidade → verificar prontidão e TLS/JWKS → Gateway → validação ponta a ponta. As migrations devem ocorrer antes da readiness, como tarefa controlada fora do startup.
-
-Comandos de observação posteriores (não executados):
+O redirecionamento feito por `cmd.exe` mantém o fluxo nativo do dump sem conversão de encoding do PowerShell. Repita com `mysql-usuarios`/`usuarios`, gravando em `usuarios.sql`; valide ambos por ferramenta aprovada. Não prossiga sem cópia consistente e validada. O backup não é versionado.
 
 ```powershell
-$namespaceExemplo = 'default'
-kubectl rollout status -n $namespaceExemplo deployment/usuarios-api
-kubectl rollout status -n $namespaceExemplo deployment/identidade-api
-kubectl rollout status -n $namespaceExemplo deployment/gateway-api
-kubectl get -n $namespaceExemplo deployment,pods,service
-kubectl logs -n $namespaceExemplo deployment/identidade-api
-kubectl describe -n $namespaceExemplo deployment/identidade-api
+Set-Location 'C:\Dev\AplicacaoCadastro\Usuarios'
+$origem = (docker compose ps -q mysql-usuarios).Trim()
+if (-not $origem) { throw 'Container MySQL de Usuarios não está em execução.' }
+$dumpUsuarios = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\usuarios.sql'
+$comandoDump = 'docker exec {0} sh -c "MYSQL_PWD=$MYSQL_PASSWORD mysqldump --user=$MYSQL_USER --no-create-db --single-transaction --routines --triggers --databases usuarios" > "{1}"' -f $origem, $dumpUsuarios
+& $env:ComSpec /d /c $comandoDump
+if ($LASTEXITCODE -ne 0) { throw 'Exportação do MySQL de Usuarios falhou.' }
 ```
 
-Os deployments têm probes `/health/live` (liveness/startup) e `/health/ready` (readiness); readiness das APIs de negócio consulta MySQL/schema e não aplica migration. Para Istio, validar instalação com `istioctl version`, sidecar injection e políticas do cluster. Como o workspace não tem recursos Istio nem versões v1/v2, não há comando de tráfego versionado comprovadamente funcional para prescrever; desenhe e valide DestinationRule/VirtualService/Gateway e labels em etapa futura.
+#### 4. Preparar certificados e CA
+
+Crie uma CA privada de laboratório e três certificados servidor distintos; não reutilize nem substitua certificados de Data Protection/JWT existentes. Mantenha chave privada da CA, chaves dos servidores e PFX fora do repositório, com ACL restrita. A CA pública (`lab-ca.crt`) será distribuída aos três namespaces; não distribua `lab-ca.key`.
+
+```powershell
+$segredos = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\kubernetes-segredos'
+New-Item -ItemType Directory -Force $segredos | Out-Null
+openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 `
+  -keyout "$segredos\lab-ca.key" -out "$segredos\lab-ca.crt" `
+  -subj '/CN=AplicacaoCadastro laboratorio CA'
+```
+
+Para cada DNS abaixo, crie uma chave e CSR RSA, assine com essa CA e exporte a chave/certificado para PFX. A extensão do certificado precisa conter `basicConstraints=CA:FALSE`, `keyUsage=digitalSignature,keyEncipherment`, `extendedKeyUsage=serverAuth` e `subjectAltName=DNS:<FQDN>`. FQDNs obrigatórios:
+
+| Secret TLS | SAN DNS |
+|---|---|
+| `gateway-api-tls` | `gateway-api.gateway.svc.cluster.local` |
+| `identidade-api-tls` | `identidade-api.identidade.svc.cluster.local` |
+| `usuarios-api-tls` | `usuarios-api.usuarios.svc.cluster.local` |
+
+Exemplo de assinatura/exportação (repita para os três certificados substituindo o nome/DNS; OpenSSL solicita senha do PFX interativamente):
+
+```powershell
+$dns = 'gateway-api.gateway.svc.cluster.local'
+$nome = 'gateway-api'
+@"
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:$dns
+"@ | Set-Content -Encoding ascii "$segredos\$nome.ext"
+openssl req -new -newkey rsa:2048 -nodes -keyout "$segredos\$nome.key" `
+  -out "$segredos\$nome.csr" -subj "/CN=$dns"
+openssl x509 -req -in "$segredos\$nome.csr" -CA "$segredos\lab-ca.crt" `
+  -CAkey "$segredos\lab-ca.key" -CAcreateserial -out "$segredos\$nome.crt" `
+  -days 365 -sha256 -extfile "$segredos\$nome.ext"
+openssl pkcs12 -export -out "$segredos\$nome.pfx" -inkey "$segredos\$nome.key" `
+  -in "$segredos\$nome.crt" -certfile "$segredos\lab-ca.crt"
+```
+
+Armazene cada senha PFX nos arquivos externos correspondentes a seguir através do gerenciador seguro. Não imprima nem cole segredos no terminal/documentação. Use certificados ainda vigentes e renove-os antes da expiração. Execute os passos seguintes no mesmo shell PowerShell ou redefina `$segredos` para esse diretório.
+
+#### 5. Criar Secrets a partir de arquivos externos
+
+Crie os namespaces antes dos Secrets. Os arquivos de valores simples devem conter apenas o valor, sem quebra de linha final; os PEM/PFX são os arquivos binários/textuais já existentes, sem conversão. Ajuste `$segredos` e os nomes dos arquivos aos materiais externos existentes; não regenere nem copie os PEM já usados pela Identidade.
+
+```powershell
+Set-Location 'C:\Dev\AplicacaoCadastro'
+kubectl apply -f 'Gateway\manifestos\kubernetes\namespace.yaml'
+kubectl apply -f 'Identidade\manifestos\kubernetes\namespace.yaml'
+kubectl apply -f 'Usuarios\manifestos\kubernetes\namespace.yaml'
+
+function Set-SecretFromFiles([string]$Name, [string]$Namespace, [string[]]$Mappings) {
+  $yaml = kubectl create secret generic $Name -n $Namespace @Mappings --dry-run=client -o yaml
+  if ($LASTEXITCODE -ne 0) { throw "Falha ao preparar Secret $Name em $Namespace." }
+  $yaml | kubectl apply -f -
+  if ($LASTEXITCODE -ne 0) { throw "Falha ao aplicar Secret $Name em $Namespace." }
+}
+
+Set-SecretFromFiles 'laboratorio-ca' 'gateway' @("--from-file=ca.crt=$segredos\lab-ca.crt")
+Set-SecretFromFiles 'laboratorio-ca' 'identidade' @("--from-file=ca.crt=$segredos\lab-ca.crt")
+Set-SecretFromFiles 'laboratorio-ca' 'usuarios' @("--from-file=ca.crt=$segredos\lab-ca.crt")
+Set-SecretFromFiles 'gateway-api-tls' 'gateway' @("--from-file=certificado.pfx=$segredos\gateway-api.pfx")
+Set-SecretFromFiles 'gateway-api-secrets' 'gateway' @("--from-file=CertificadoTlsSenha=$segredos\gateway-api-tls-senha.txt")
+Set-SecretFromFiles 'identidade-api-tls' 'identidade' @("--from-file=certificado.pfx=$segredos\identidade-api.pfx")
+Set-SecretFromFiles 'identidade-mysql' 'identidade' @(
+  "--from-file=username=$segredos\identidade-mysql-username.txt",
+  "--from-file=password=$segredos\identidade-mysql-password.txt",
+  "--from-file=root-password=$segredos\identidade-mysql-root-password.txt")
+Set-SecretFromFiles 'identidade-conexao-mysql' 'identidade' @("--from-file=cadeia-conexao=$segredos\identidade-connection-string.txt")
+Set-SecretFromFiles 'identidade-segredos' 'identidade' @(
+  "--from-file=chave-impressao-digital=$segredos\identidade-hmac-v1.txt",
+  "--from-file=senha-certificado-protecao=$segredos\certificado-protecao-senha.txt",
+  "--from-file=usuarios-emissor=$segredos\usuarios-emissor.txt",
+  "--from-file=usuarios-audiencia=$segredos\usuarios-audiencia.txt",
+  "--from-file=usuarios-cliente-id=$segredos\usuarios-cliente-id.txt",
+  "--from-file=usuarios-chave-privada-kid=$segredos\usuarios-chave-kid.txt",
+  "--from-file=token-acesso-chave-privada-kid=$segredos\token-acesso-kid.txt",
+  "--from-file=identidade-api-tls-senha=$segredos\identidade-api-tls-senha.txt")
+Set-SecretFromFiles 'identidade-material-criptografico' 'identidade' @(
+  "--from-file=certificado-protecao.pfx=$segredos\certificado-protecao.pfx",
+  "--from-file=chave-servico-usuarios.pem=$segredos\chave-servico-usuarios.pem",
+  "--from-file=chave-token-acesso.pem=$segredos\chave-token-acesso.pem")
+Set-SecretFromFiles 'usuarios-mysql' 'usuarios' @(
+  "--from-file=username=$segredos\usuarios-mysql-username.txt",
+  "--from-file=password=$segredos\usuarios-mysql-password.txt",
+  "--from-file=root-password=$segredos\usuarios-mysql-root-password.txt")
+Set-SecretFromFiles 'usuarios-api-tls' 'usuarios' @("--from-file=certificado.pfx=$segredos\usuarios-api.pfx")
+Set-SecretFromFiles 'usuarios-api-secrets' 'usuarios' @(
+  "--from-file=ConnectionStrings__Usuarios=$segredos\usuarios-connection-string.txt",
+  "--from-file=AutenticacaoServico__Emissor=$segredos\usuarios-emissor.txt",
+  "--from-file=AutenticacaoServico__Audiencia=$segredos\usuarios-audiencia.txt",
+  "--from-file=AutenticacaoServico__ClienteId=$segredos\usuarios-cliente-id.txt",
+  "--from-file=AutenticacaoServico__EnderecoJwks=$segredos\usuarios-jwks-url.txt",
+  "--from-file=CertificadoTlsSenha=$segredos\usuarios-api-tls-senha.txt")
+```
+
+`identidade-chaves-hmac` é opcional e só se aplica durante rotação coordenada de chave. Para uma instalação inicial sem v2, omita essa chamada (o Deployment marca a referência como opcional). Não inclua esse Secret para substituir/remover a chave v1 existente.
+
+Somente durante uma rotação já planejada, crie-o com a nova chave previamente distribuída e preserve também a v1:
+
+```powershell
+Set-SecretFromFiles 'identidade-chaves-hmac' 'identidade' @("--from-file=Seguranca__ImpressaoDigital__ChavesBase64__v2=$segredos\identidade-hmac-v2.txt")
+```
+
+| Secret | Chaves/formato e uso |
+|---|---|
+| `gateway-api-tls` (`gateway`) | `certificado.pfx`: PFX servidor com chave privada e cadeia; senha fora do arquivo. Montado em `/run/tls/certificado.pfx`. |
+| `gateway-api-secrets` (`gateway`) | `CertificadoTlsSenha`: senha do PFX → `Kestrel__Endpoints__Https__Certificate__Password`. |
+| `laboratorio-ca` (em cada namespace) | `ca.crt`: certificado público PEM da CA; montado em `/run/ca/ca.crt`, referenciado por `SSL_CERT_FILE`. Não contém a chave privada da CA. |
+| `identidade-conexao-mysql` (`identidade`) | `cadeia-conexao`: connection string MySQL textual para `ConnectionStrings__Identidade`, apontando a `mysql.identidade.svc.cluster.local:3306`, database `identidade`. |
+| `identidade-segredos` (`identidade`) | `chave-impressao-digital`: HMAC Base64 com pelo menos 32 bytes; `senha-certificado-protecao`: senha do PFX de Data Protection; `usuarios-emissor`, `usuarios-audiencia`, `usuarios-cliente-id`: valores de validação do JWT de serviço; `usuarios-chave-privada-kid`, `token-acesso-chave-privada-kid`: `kid` existentes; `identidade-api-tls-senha`: senha do certificado TLS do Service. |
+| `identidade-material-criptografico` (`identidade`) | `certificado-protecao.pfx`, `chave-servico-usuarios.pem`, `chave-token-acesso.pem`: PFX de Data Protection e PEM RSA privados existentes, montados somente leitura em `/run/segredos`. |
+| `identidade-chaves-hmac` (`identidade`, opcional) | Variáveis completas `Seguranca__ImpressaoDigital__ChavesBase64__<versão>` durante rotação; manter v1 e fazer rollout coordenado. |
+| `identidade-api-tls` (`identidade`) | `certificado.pfx`: TLS do endpoint HTTPS, distinto do PFX de Data Protection; montado em `/run/tls`. |
+| `identidade-mysql` (`identidade`) / `usuarios-mysql` (`usuarios`) | `username`, `password`, `root-password`: credenciais exclusivas de cada MySQL StatefulSet; env do container MySQL. Não compartilhe usuários/senhas entre bancos. |
+| `usuarios-api-secrets` (`usuarios`) | `ConnectionStrings__Usuarios`: connection string para `mysql.usuarios.svc.cluster.local:3306`, database `usuarios`; `AutenticacaoServico__Emissor`, `__Audiencia`, `__ClienteId`: devem corresponder ao JWT da Identidade; `AutenticacaoServico__EnderecoJwks`: URL HTTPS completa `https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json`; `CertificadoTlsSenha`: senha TLS. |
+| `usuarios-api-tls` (`usuarios`) | `certificado.pfx`: PFX servidor com SAN DNS `usuarios-api.usuarios.svc.cluster.local`, montado em `/run/secrets/usuarios-api-cert.pfx`. |
+
+Os Pods montam somente os arquivos estritamente necessários. Secrets de MySQL precisam usar as mesmas credenciais da connection string do app correspondente. Verifique apenas nomes/chaves e metadados (`kubectl describe secret`); não use `kubectl get secret -o yaml` nem imprima os valores.
+
+Os Secrets do Kubernetes são base64, não criptografia; proteja o cluster/etcd e use um secret manager ou encryption-at-rest em ambientes além deste laboratório.
+
+#### 6. Construir as imagens locais
+
+```powershell
+Set-Location 'C:\Dev\AplicacaoCadastro\Gateway'
+docker build -t cadastro-seguro/gateway:local -f Dockerfile .
+Set-Location 'C:\Dev\AplicacaoCadastro\Identidade'
+docker build -t cadastro-seguro/identidade:local -f Dockerfile .
+Set-Location 'C:\Dev\AplicacaoCadastro\Usuarios'
+docker build -t cadastro-seguro/usuarios:local -f Dockerfile .
+```
+
+Os Dockerfiles mantêm a versão .NET 10 existente. As tags `:local` servem apenas ao kind e não são publicadas.
+
+#### 7. Carregar e conferir imagens no kind
+
+```powershell
+$cluster = 'cadastro-lab'
+kind load docker-image cadastro-seguro/gateway:local --name $cluster
+kind load docker-image cadastro-seguro/identidade:local --name $cluster
+kind load docker-image cadastro-seguro/usuarios:local --name $cluster
+foreach ($node in (kind get nodes --name $cluster)) {
+  docker exec $node crictl images | Select-String 'cadastro-seguro/(gateway|identidade|usuarios)'
+}
+```
+
+Após reconstruir uma imagem com a mesma tag, carregue-a novamente e reinicie somente o Deployment correspondente. Para mudar a tag, ajuste a imagem no overlay e carregue exatamente essa tag no kind.
+
+#### 8. Aplicar namespaces e bancos
+
+Secrets e a StorageClass `local-path` devem existir antes dos StatefulSets. Aplique a infraestrutura de dados sem iniciar as APIs:
+
+```powershell
+Set-Location 'C:\Dev\AplicacaoCadastro'
+kubectl apply -f 'Gateway\manifestos\kubernetes\namespace.yaml'
+kubectl apply -f 'Identidade\manifestos\kubernetes\namespace.yaml'
+kubectl apply -f 'Usuarios\manifestos\kubernetes\namespace.yaml'
+kubectl apply -n identidade -f 'Identidade\manifestos\kubernetes\mysql.yaml'
+kubectl apply -n usuarios -f 'Usuarios\manifestos\kubernetes\mysql.yaml'
+kubectl rollout status -n identidade statefulset/mysql
+kubectl rollout status -n usuarios statefulset/mysql
+kubectl get pvc -n identidade
+kubectl get pvc -n usuarios
+```
+
+Os StatefulSets usam MySQL 8.4, um PVC de 5 GiB e um Secret distinto por banco. Não altere nem remova os volumes dos Compose locais.
+
+#### 9. Aplicar ConfigMaps e Services; aguardar Deployments
+
+É seguro preparar os ConfigMaps/Services antes das migrations. **Não aplique ainda os três Deployments**. Para aplicar somente ConfigMaps e Services:
+
+```powershell
+kubectl apply -n gateway -f 'Gateway\manifestos\kubernetes\configmap.yaml'
+kubectl apply -n gateway -f 'Gateway\manifestos\kubernetes\service.yaml'
+kubectl apply -n identidade -f 'Identidade\manifestos\kubernetes\configmap.yaml'
+kubectl apply -n identidade -f 'Identidade\manifestos\kubernetes\service.yaml'
+kubectl apply -n usuarios -f 'Usuarios\manifestos\kubernetes\configmap.yaml'
+kubectl apply -n usuarios -f 'Usuarios\manifestos\kubernetes\service.yaml'
+```
+
+As referências a namespaces e os ConfigMaps/Services ficam prontos sem iniciar containers de API. Aplique os Deployments apenas após o passo 10.
+
+#### 10. Restaurar dados e executar migrations controladas
+
+Para migração de dados, exporte os dois bancos separadamente dos containers locais (passo 3), copie cada dump para o Pod MySQL correspondente e importe somente no database de mesmo nome usando o usuário desse banco (`MYSQL_USER`/`MYSQL_PASSWORD`). Faça isso somente em PVCs recém-criados e vazios: um dump SQL pode conter `DROP TABLE` e reimportá-lo num banco já utilizado substitui os dados do destino.
+
+```powershell
+$dumpIdentidade = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\identidade.sql'
+$podIdentidade = (kubectl get pod -n identidade -l app.kubernetes.io/name=mysql -o jsonpath='{.items[0].metadata.name}').Trim()
+kubectl cp $dumpIdentidade "identidade/${podIdentidade}:/tmp/identidade.sql"
+kubectl exec -n identidade $podIdentidade -- sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --user="$MYSQL_USER" --database=identidade --default-character-set=utf8mb4 < /tmp/identidade.sql'
+
+$dumpUsuarios = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\usuarios.sql'
+$podUsuarios = (kubectl get pod -n usuarios -l app.kubernetes.io/name=mysql -o jsonpath='{.items[0].metadata.name}').Trim()
+kubectl cp $dumpUsuarios "usuarios/${podUsuarios}:/tmp/usuarios.sql"
+kubectl exec -n usuarios $podUsuarios -- sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --user="$MYSQL_USER" --database=usuarios --default-character-set=utf8mb4 < /tmp/usuarios.sql'
+```
+
+Não remova nem reutilize os volumes de origem. Restrinja os dumps, interrompa/gracie escritas durante o snapshot e valide a contagem/consistência com consultas read-only antes do corte. Faça backup do PVC do laboratório antes de uma migração de schema.
+
+Com o Service MySQL disponível, abra um port-forward em terminal próprio por database; exemplo para Identidade:
+
+```powershell
+kubectl port-forward --address 127.0.0.1 -n identidade service/mysql 13316:3306
+```
+
+Em outro terminal, carregue a connection string do arquivo externo correspondente (não a imprima), e execute a migration explicitamente. Para Usuarios use porta local `13317`, `ConnectionStrings__Usuarios`, solução/projeto e contexto de Usuarios:
+
+```powershell
+Set-Location 'C:\Dev\AplicacaoCadastro\Identidade'
+$segredos = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\kubernetes-segredos'
+$env:ConnectionStrings__Identidade = Get-Content -Raw "$segredos\identidade-connection-string-local.txt"
+try {
+  dotnet ef database update --project 'codigo-fonte\Identidade.Infraestrutura\Identidade.Infraestrutura.csproj' --startup-project 'codigo-fonte\Identidade.Infraestrutura\Identidade.Infraestrutura.csproj'
+  if ($LASTEXITCODE -ne 0) { throw 'Migration de Identidade falhou.' }
+} finally { Remove-Item Env:\ConnectionStrings__Identidade -ErrorAction SilentlyContinue }
+```
+
+Para Usuarios, encaminhe `service/mysql` na porta local `13317` em outro terminal, copie o dump `usuarios.sql` ao Pod e importe-o em `usuarios` com o mesmo procedimento. Depois:
+
+```powershell
+Set-Location 'C:\Dev\AplicacaoCadastro\Usuarios'
+$segredos = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\kubernetes-segredos'
+dotnet tool restore
+$env:ConnectionStrings__Usuarios = Get-Content -Raw "$segredos\usuarios-connection-string-local.txt"
+try {
+  dotnet tool run dotnet-ef database update --project 'codigo-fonte\Usuarios.Infraestrutura\Usuarios.Infraestrutura.csproj' --startup-project 'codigo-fonte\Usuarios.Infraestrutura\Usuarios.Infraestrutura.csproj' --context ContextoUsuarios
+  if ($LASTEXITCODE -ne 0) { throw 'Migration de Usuarios falhou.' }
+} finally { Remove-Item Env:\ConnectionStrings__Usuarios -ErrorAction SilentlyContinue }
+```
+
+As connection strings locais são arquivos externos diferentes das strings de cluster dos Secrets; devem apontar a `127.0.0.1:13316` (Identidade) e `127.0.0.1:13317` (Usuarios), mantendo database/credencial próprios. Verifique exit code antes de limpar variável. As APIs não executam migrations no startup.
+
+#### 11. Aplicar e atualizar Deployments
+
+Depois que cada banco foi restaurado e migrado, aplique a composição Kustomize completa (inclui namespaces, ConfigMaps, Services, Deployments e MySQL) ou aplique o `deployment.yaml` por serviço:
+
+```powershell
+Set-Location 'C:\Dev\AplicacaoCadastro'
+kubectl apply -k 'overlays\kind'
+kubectl rollout status -n usuarios deployment/usuarios-api
+kubectl rollout status -n identidade deployment/identidade-api
+kubectl rollout status -n gateway deployment/gateway-api
+```
+
+Para rebuild com mesma tag local: `kind load docker-image cadastro-seguro/identidade:local --name $cluster` e `kubectl rollout restart -n identidade deployment/identidade-api`; repita para o serviço alterado. `imagePullPolicy: Never` impede pulls externos e causa falha explícita se a imagem não foi carregada no kind.
+
+#### 12. Verificar prontidão
+
+```powershell
+kubectl get pods -n gateway
+kubectl get pods -n identidade
+kubectl get pods -n usuarios
+kubectl get svc -n gateway
+kubectl get svc -n identidade
+kubectl get svc -n usuarios
+kubectl logs -n identidade deployment/identidade-api
+kubectl describe -n usuarios deployment/usuarios-api
+```
+
+Probes startup/liveness usam `/health/live`; readiness usa `/health/ready` e exige MySQL/schema pronto. As probes HTTPS usam o FQDN como Host; validação TLS de clientes não é desativada. JWKS indisponível não torna readiness falsa nem provoca reinício de Usuarios.
+
+#### 13. Testar comunicação e fluxo funcional
+
+Do Pod Gateway para Identidade, Identidade para Usuarios e Usuarios para JWKS, valide DNS, certificado/SAN, cadeia e HTTP usando a CA montada:
+
+```powershell
+kubectl exec -n gateway deployment/gateway-api -- curl --fail --show-error --cacert /run/ca/ca.crt 'https://identidade-api.identidade.svc.cluster.local/health/live'
+kubectl exec -n identidade deployment/identidade-api -- curl --fail --show-error --cacert /run/ca/ca.crt 'https://usuarios-api.usuarios.svc.cluster.local/health/live'
+kubectl exec -n usuarios deployment/usuarios-api -- curl --fail --show-error --cacert /run/ca/ca.crt 'https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json'
+```
+
+Para acessar a plataforma localmente, mantenha este port-forward em terminal próprio:
+
+```powershell
+kubectl port-forward --address 127.0.0.1 -n gateway service/gateway-api 8443:443
+```
+
+Em outro terminal, valide HTTPS sem desabilitar a confiança/correspondência do certificado e repita os cenários funcionais das seções 9.1–9.4 (cadastro, status, autenticação, renovação e revogação) pelo Gateway:
+
+```powershell
+$segredos = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\kubernetes-segredos'
+curl.exe --fail --show-error --cacert "$segredos\lab-ca.crt" `
+  --resolve 'gateway-api.gateway.svc.cluster.local:8443:127.0.0.1' `
+  'https://gateway-api.gateway.svc.cluster.local:8443/health/ready'
+```
+
+Use dados descartáveis, não registre tokens e confirme o evento Outbox/perfil por consultas read-only nos bancos proprietários. Nenhum desses testes foi executado nesta preparação.
+
+#### 14. Integrar Istio posteriormente
+
+Istio não é requisito para o primeiro deploy e não substitui TLS de aplicação/CA. Em etapa separada: (a) habilite injeção de sidecars nos namespaces somente após validar as policies; (b) crie Istio Gateway/VirtualService para exposição aprovada, com TLS externo e `AllowedHosts`/proxies confiáveis coerentes; (c) planeje DestinationRule e políticas mTLS sem duplicar/originar TLS sobre conexões HTTPS da aplicação e sem relaxar verificação de certificado; (d) instale/valide observabilidade somente se a plataforma já oferecer os componentes; (e) só teste tráfego entre versões quando existirem imagens/deployments reais identificados por versão. Não há `v1`/`v2` fictícios nem manifests Istio neste repositório.
 
 ## 12. Troubleshooting baseado no código
 
@@ -623,12 +929,12 @@ Os deployments têm probes `/health/live` (liveness/startup) e `/health/ready` (
 
 1. O `appsettings.json` de Identidade contém um endereço MySQL sem credenciais em `localhost:3306`; o Compose publica MySQL em 13306. Para executar APIs no host com Compose/containers DB, sobrescreva a connection string para a porta host 13306.
 2. O appsettings de Identidade não define `Usuarios:EnderecoBase`; as opções permitem ausência durante startup, mas cadastro/Outbox não consegue chamar Usuarios sem esse endereço. Compose também exige esse valor.
-3. O manifesto ConfigMap de Identidade mantém endereço de Usuarios vazio. O manifesto Users exige JWKS, mas seu Service HTTPS e Secret não configuram a identidade chamadora automaticamente.
-4. O Kubernetes publica Identidade apenas HTTP, mas Usuarios recusa JWKS HTTP fora de Development. A comunicação JWKS em cluster não está pronta sem HTTPS confiável/configuração externa.
+3. Os ConfigMaps Kubernetes agora declaram `Usuarios__EnderecoBase` como URL HTTPS do Service Usuarios e o JWKS como URL HTTPS do Service Identidade; os Secrets mantêm emissor/audiência/cliente coordenados.
+4. Cada API tem listener e Service HTTPS em Kubernetes. A raiz CA de laboratório é montada explicitamente nos consumidores e a validação padrão do certificado permanece habilitada.
 5. Compose individual não é um ambiente de integração da plataforma: redes não são compartilhadas e HTTP local de JWKS tem a restrição de loopback. A execução integrada documentada é APIs no host e bancos em containers.
 6. Não há endpoint de leitura de perfil em Usuarios. A validação do cadastro deve usar status da Identidade e consulta read-only SQL no banco dono; não inventar uma rota.
-7. Não há manifests gerais, namespaces, Ingress, recursos Istio, imagens versionadas publicadas ou estratégia de roteamento entre versões. O projeto não define versões mínimas/recomendadas de kind, kubectl, Istio ou Docker Desktop.
-8. Os documentos históricos de arquitetura/planos não substituem código atual: este guia considera rotas YARP fechadas, integração HTTP direta, JWKS real, Data Protection com certificado, duas migrations independentes e processamento Outbox presente no código. Nenhuma operação de cluster ou HTTP de negócio foi executada nesta tarefa.
+7. Há namespaces e composição Kustomize para os três serviços e overlay kind. Ingress/recursos Istio e tráfego entre versões seguem fora do primeiro deploy; o projeto não fixa versões mínimas/recomendadas de kind, kubectl, Istio ou Docker Desktop.
+8. Os documentos históricos de arquitetura/planos não substituem código atual: este guia considera rotas YARP fechadas, HTTP local conforme ambiente, HTTPS nos Services Kubernetes, JWKS real, Data Protection com certificado, duas migrations independentes e processamento Outbox presente no código. Nenhuma operação de cluster ou HTTP de negócio foi executada nesta tarefa.
 
 ## 14. Testes disponíveis
 
@@ -652,7 +958,7 @@ Os projetos de teste de integração usam Testcontainers.MySql 4.17.0, portanto 
 ### Máquina e infraestrutura
 - [ ] SDK .NET 10 disponível; em `Gateway`, SDK compatível com `global.json`.
 - [ ] Docker Desktop, `docker compose` e OpenSSL verificados.
-- [ ] Containers MySQL 8.4 de Identidade e Usuarios ativos e prontos.
+- [ ] MySQL 8.4 de Identidade e Usuarios disponíveis em bancos independentes; volumes Docker locais de origem preservados.
 - [ ] Databases `identidade` e `usuarios` e usuários com acesso isolado criados.
 - [ ] Migrations aplicadas a cada database proprietário.
 
@@ -668,7 +974,7 @@ Os projetos de teste de integração usam Testcontainers.MySql 4.17.0, portanto 
 
 ### Docker e etapa futura
 - [ ] Compose individual conferido; redes e dependências compreendidas.
-- [ ] Kubernetes preparado somente após sanar TLS JWKS, DNS/namespaces, secrets, imagens e migrations.
+- [ ] TLS/SAN/CA, namespaces, Secrets, imagens kind e migrations preparados antes do startup dos Deployments.
 - [ ] Istio preparado com versões/recursos de tráfego ainda a definir; nenhum roteamento versionado presumido.
 
 ## Resumo da inspeção e entrega
@@ -676,8 +982,8 @@ Os projetos de teste de integração usam Testcontainers.MySql 4.17.0, portanto 
 - **Configurações de processo inventariadas** (linhas únicas nas tabelas, padrões de índice/versão contados uma vez): Gateway **10**, Identidade **52**, Usuarios **22**. Somam-se variáveis de interpolação do Compose: Gateway **3**, Identidade **17**, Usuarios **14**.
 - **Bancos:** MySQL 8.4 `identidade` e MySQL 8.4 `usuarios`, isolados; nenhum banco para Gateway.
 - **Dependências externas necessárias:** duas instâncias MySQL lógicas (mesma instância física é possível com isolamento); nenhuma dependência RabbitMQ/Redis/S3 implementada para o fluxo documentado.
-- **Segredos/chaves a gerar:** HMAC Base64 >=32 bytes, certificado PFX + senha, chave RSA privada de acesso RS256 e chave RSA privada de serviço RS256; credenciais locais MySQL. Usuarios recebe somente JWKS público.
+- **Materiais externos:** preserve HMAC, PFX de Data Protection e chaves RSA/JWT existentes; gere apenas CA e certificados TLS próprios do laboratório, separados dos materiais criptográficos de negócio. Usuarios recebe somente JWKS público.
 - **Ordem:** MySQL → databases/migrations → segredos/configuração → Identidade → validar JWKS → Usuarios → validar integração/Outbox → Gateway → testes HTTP completos.
-- **Bloqueios relevantes:** comunicação JWKS HTTPS ausente nos manifestos atuais de Kubernetes; endpoint de Usuarios vazio no ConfigMap de Identidade; namespaces/redes/Ingress/Istio e deploy de múltiplas versões não definidos; integração geral por Compose não existe.
-- **Validação desta entrega:** inspeção estática de código, projetos, appsettings, Dockerfiles/Compose, migrations, controladores, manifestos, documentação e testes. Não foram executados comandos de negócio, bancos, migrations, containers, suites de teste ou comandos kubectl.
-- **Documento criado:** `C:\Dev\AplicacaoCadastro\GUIA_EXECUCAO_COMPLETA.md`.
+- **Decisões Kubernetes:** namespaces `gateway`, `identidade`, `usuarios`; HTTPS interno com CA confiável; dois MySQL/PVCs isolados; imagens locais kind `cadastro-seguro/<serviço>:local`.
+- **Validação desta entrega:** renders Kustomize para cada serviço, composição e overlay kind concluíram; `git diff --check` passou considerando CRLF do workspace. Nenhum `kubectl apply`, build, banco, migration, container ou teste funcional foi executado.
+- **Documentação atualizada:** este guia e os guias operacionais Kubernetes dos três serviços.

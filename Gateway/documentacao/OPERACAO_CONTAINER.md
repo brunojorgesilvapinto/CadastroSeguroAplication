@@ -31,14 +31,12 @@ docker compose down
 
 ## Kubernetes
 
-Os manifestos criam somente um Deployment de duas réplicas, ConfigMap e Service `ClusterIP`. O destino padrão do ConfigMap aponta para o Service HTTP interno `identidade-api:80`, encontrado nos manifestos atuais de Identidade no namespace `default`; ajuste o endereço, o namespace e `AllowedHosts` ao ambiente antes de instalar. O Service do Gateway não é publicado na Internet e não há Ingress neste conjunto de manifestos.
+O Gateway tem namespace `gateway`, Service HTTPS `gateway-api:443` e chama Identidade por HTTPS usando o FQDN `identidade-api.identidade.svc.cluster.local`. Certificados, CA, imagem local `cadastro-seguro/gateway:local`, configuração e probes são descritos no runbook Kubernetes em [GUIA_EXECUCAO_COMPLETA.md](../../GUIA_EXECUCAO_COMPLETA.md), seção 11. O Service é `ClusterIP`; Istio/Ingress não é requisito nem está incluído.
 
-O salto interno Gateway→Identidade usa HTTP porque o Service existente de Identidade publica HTTP; este repositório não adiciona TLS a esse serviço. Para exposição externa, um Ingress/edge com TLS e configuração de proxies confiáveis precisa ser provisionado e validado separadamente. Os manifestos não contêm certificados nem Secrets.
-
-Renderizar e validar localmente sem consultar/aplicar recursos ao cluster:
+Renderize sem aplicar recursos:
 
 ```powershell
 kubectl kustomize 'C:\Dev\AplicacaoCadastro\Gateway\manifestos\kubernetes'
 ```
 
-`kubectl apply --dry-run=client` foi tentado, mas a ferramenta consultou discovery do contexto ativo `istio-lab` e falhou porque a API não forneceu o grupo esperado. Nenhum objeto foi aplicado. A validação schema server-side requer cluster isolado e autorizado; não foi executada. Não aplicar manifestos reais nem publicar recursos nesta implementação.
+Nenhum recurso foi aplicado nesta preparação.
