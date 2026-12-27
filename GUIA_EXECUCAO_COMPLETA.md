@@ -887,7 +887,7 @@ Os projetos de teste de integração usam Testcontainers.MySql 4.17.0, portanto 
 - [ ] Migrations aplicadas a cada database proprietário.
 
 ### Segredos e serviços
-- [ ] HMAC v1 >=256 bits, PFX persistente e senha armazenados fora do workspace.
+- [ ] Bootstrap kind gerou HMAC v1, PFX Data Protection, pares RSA e credenciais exclusivos do cluster; material privado preservado fora do workspace.
 - [ ] PEM RS256 de token de acesso e PEM de serviço >=2048 bits; kids definidos.
 - [ ] Identidade iniciada; liveness/readiness e JWKS confirmados.
 - [ ] Usuarios iniciado com issuer/audience/client coerentes; liveness/readiness confirmados.
