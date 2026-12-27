@@ -583,151 +583,49 @@ kubectl get storageclass
 
 Se o cluster ainda não existir, crie-o uma vez com `kind create cluster --name $cluster`. A seleção e a validação acima devem ser repetidas imediatamente antes de cada bloco `kubectl apply`; operações são interrompidas caso o contexto não seja `kind-cadastro-lab`.
 
-#### 3. Provisionar bancos vazios no cluster
+#### 3. Gerar credenciais e provisionar Secrets independentes
 
-Não faça backup, exportação, cópia ou importação de bancos locais. Os StatefulSets criam dois MySQL 8.4 vazios, com PVCs, databases e usuários independentes. O entrypoint oficial da imagem MySQL cria database e usuário de aplicação quando o volume está vazio.
+A instalação não reutiliza bancos, senhas, certificados, HMAC ou chaves JWT da execução local. O bootstrap cria um conjunto criptográfico novo e exclusivo para este cluster. A ferramenta roda no host como etapa administrativa: isso evita embutir credenciais em imagens ou manifestos e permite manter a chave privada da CA fora do cluster.
 
-Gere credenciais independentes e salve nos arquivos externos consumidos pelo passo 5: `identidade-mysql-username.txt`, `identidade-mysql-password.txt`, `identidade-mysql-root-password.txt`, e os equivalentes `usuarios-mysql-*.txt`. As connection strings devem apontar para `mysql.identidade.svc.cluster.local:3306/identidade` e `mysql.usuarios.svc.cluster.local:3306/usuarios`, com as credenciais de aplicação correspondentes. Os Jobs de migration usarão os mesmos Secrets dos respectivos serviços.
+O script:
+- valida ferramentas, cluster e contexto kind-cadastro-lab;
+- cria os namespaces;
+- recusa prosseguir se a pasta externa já contiver arquivos ou se algum Secret esperado já existir (não faz rotação/sobrescrita);
+- gera credenciais independentes para os dois MySQL, connection strings internas, HMAC v1, pares RSA de acesso e serviço, e identificadores kid/issuer/audience/client;
+- cria uma CA de laboratório e três certificados TLS com SANs dos Services; a chave privada da CA permanece fora do cluster;
+- gera um PFX independente para Data Protection e persiste todo o material privado fora do repositório;
+- cria os Secrets nos namespaces com os nomes e chaves consumidos pelos manifests e Jobs.
 
-#### 4. Preparar certificados e CA
-
-Crie uma CA privada de laboratório e três certificados servidor distintos; não reutilize nem substitua certificados de Data Protection/JWT existentes. Mantenha chave privada da CA, chaves dos servidores e PFX fora do repositório, com ACL restrita. A CA pública (`lab-ca.crt`) será distribuída aos três namespaces; não distribua `lab-ca.key`.
-
-```powershell
-$segredos = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\kubernetes-segredos'
-New-Item -ItemType Directory -Force $segredos | Out-Null
-openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 `
-  -keyout "$segredos\lab-ca.key" -out "$segredos\lab-ca.crt" `
-  -subj '/CN=AplicacaoCadastro laboratorio CA'
-```
-
-Para cada DNS abaixo, crie uma chave e CSR RSA, assine com essa CA e exporte a chave/certificado para PFX. A extensão do certificado precisa conter `basicConstraints=CA:FALSE`, `keyUsage=digitalSignature,keyEncipherment`, `extendedKeyUsage=serverAuth` e `subjectAltName=DNS:<FQDN>`. FQDNs obrigatórios:
-
-| Secret TLS | SAN DNS |
-|---|---|
-| `gateway-api-tls` | `gateway-api.gateway.svc.cluster.local` |
-| `identidade-api-tls` | `identidade-api.identidade.svc.cluster.local` |
-| `usuarios-api-tls` | `usuarios-api.usuarios.svc.cluster.local` |
-
-Exemplo de assinatura/exportação (repita para os três certificados substituindo o nome/DNS; OpenSSL solicita senha do PFX interativamente):
+Execute uma única vez, em PowerShell, a partir do workspace atualizado:
 
 ```powershell
-$dns = 'gateway-api.gateway.svc.cluster.local'
-$nome = 'gateway-api'
-@"
-basicConstraints=CA:FALSE
-keyUsage=digitalSignature,keyEncipherment
-extendedKeyUsage=serverAuth
-subjectAltName=DNS:$dns
-"@ | Set-Content -Encoding ascii "$segredos\$nome.ext"
-openssl req -new -newkey rsa:2048 -nodes -keyout "$segredos\$nome.key" `
-  -out "$segredos\$nome.csr" -subj "/CN=$dns"
-openssl x509 -req -in "$segredos\$nome.csr" -CA "$segredos\lab-ca.crt" `
-  -CAkey "$segredos\lab-ca.key" -CAcreateserial -out "$segredos\$nome.crt" `
-  -days 365 -sha256 -extfile "$segredos\$nome.ext"
-openssl pkcs12 -export -out "$segredos\$nome.pfx" -inkey "$segredos\$nome.key" `
-  -in "$segredos\$nome.crt" -certfile "$segredos\lab-ca.crt"
+Set-Location 'C:DevAplicacaoCadastro'
+git pull origin main
+.scriptskubernetesInitialize-KindSecrets.ps1
 ```
 
-Armazene cada senha PFX nos arquivos externos correspondentes a seguir através do gerenciador seguro. Não imprima nem cole segredos no terminal/documentação. Use certificados ainda vigentes e renove-os antes da expiração. Execute os passos seguintes no mesmo shell PowerShell ou redefina `$segredos` para esse diretório.
+Os arquivos são armazenados em %LOCALAPPDATA%AplicacaoCadastrokubernetes-segredos, com ACL restrita ao usuário atual. Preserve essa pasta enquanto o cluster/dados estiverem em uso: ela contém a CA privada, chaves RS256, PFX de Data Protection e credenciais de recuperação. Não a versione, não a apague e não execute novamente o script sobre um ambiente existente. Para outro cluster/instalação, use uma pasta de segredos nova e um nome de cluster distinto.
 
-#### 5. Criar Secrets a partir de arquivos externos
+O script não instala provisioner de volumes, não cria StatefulSets e não inicia APIs. Ele apenas cria namespaces e Secrets. Em ambiente real, prefira um secret manager integrado e encryption-at-rest do etcd; Secrets Kubernetes isolados são codificados em base64 e não constituem criptografia por si só.
 
-Crie os namespaces antes dos Secrets. Os arquivos de valores simples devem conter apenas o valor, sem quebra de linha final; os PEM/PFX são os arquivos binários/textuais já existentes, sem conversão. Ajuste `$segredos` e os nomes dos arquivos aos materiais externos existentes; não regenere nem copie os PEM já usados pela Identidade.
+#### 4. Construir e carregar as imagens
+
+Os builds das imagens de migration podem ser executados independentemente das credenciais. Os passos 6 e 7 abaixo contêm os builds de API/migration e a carga das imagens no kind. Se já foram construídas/carregadas, não repita sem alteração de código.
+
+#### 5. Validar provisionamento antes dos bancos
+
+Confirme apenas metadados dos Secrets, sem exibir valores:
 
 ```powershell
-Set-Location 'C:\Dev\AplicacaoCadastro'
-$cluster = 'cadastro-lab'
-kind get clusters
-kubectl config use-context "kind-$cluster"
-
-if ((kubectl config current-context) -ne "kind-$cluster") {
-    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
-}
-
-kubectl apply -f 'Gateway\manifestos\kubernetes\namespace.yaml'
-kubectl apply -f 'Identidade\manifestos\kubernetes\namespace.yaml'
-kubectl apply -f 'Usuarios\manifestos\kubernetes\namespace.yaml'
-
-function Set-SecretFromFiles([string]$Name, [string]$Namespace, [string[]]$Mappings) {
-  $yaml = kubectl create secret generic $Name -n $Namespace @Mappings --dry-run=client -o yaml
-  if ($LASTEXITCODE -ne 0) { throw "Falha ao preparar Secret $Name em $Namespace." }
-  $yaml | kubectl apply -f -
-  if ($LASTEXITCODE -ne 0) { throw "Falha ao aplicar Secret $Name em $Namespace." }
-}
-
-Set-SecretFromFiles 'laboratorio-ca' 'gateway' @("--from-file=ca.crt=$segredos\lab-ca.crt")
-Set-SecretFromFiles 'laboratorio-ca' 'identidade' @("--from-file=ca.crt=$segredos\lab-ca.crt")
-Set-SecretFromFiles 'laboratorio-ca' 'usuarios' @("--from-file=ca.crt=$segredos\lab-ca.crt")
-Set-SecretFromFiles 'gateway-api-tls' 'gateway' @("--from-file=certificado.pfx=$segredos\gateway-api.pfx")
-Set-SecretFromFiles 'gateway-api-secrets' 'gateway' @("--from-file=CertificadoTlsSenha=$segredos\gateway-api-tls-senha.txt")
-Set-SecretFromFiles 'identidade-api-tls' 'identidade' @("--from-file=certificado.pfx=$segredos\identidade-api.pfx")
-Set-SecretFromFiles 'identidade-mysql' 'identidade' @(
-  "--from-file=username=$segredos\identidade-mysql-username.txt",
-  "--from-file=password=$segredos\identidade-mysql-password.txt",
-  "--from-file=root-password=$segredos\identidade-mysql-root-password.txt")
-Set-SecretFromFiles 'identidade-conexao-mysql' 'identidade' @("--from-file=cadeia-conexao=$segredos\identidade-connection-string.txt")
-Set-SecretFromFiles 'identidade-segredos' 'identidade' @(
-  "--from-file=chave-impressao-digital=$segredos\identidade-hmac-v1.txt",
-  "--from-file=senha-certificado-protecao=$segredos\certificado-protecao-senha.txt",
-  "--from-file=usuarios-emissor=$segredos\usuarios-emissor.txt",
-  "--from-file=usuarios-audiencia=$segredos\usuarios-audiencia.txt",
-  "--from-file=usuarios-cliente-id=$segredos\usuarios-cliente-id.txt",
-  "--from-file=usuarios-chave-privada-kid=$segredos\usuarios-chave-kid.txt",
-  "--from-file=token-acesso-chave-privada-kid=$segredos\token-acesso-kid.txt",
-  "--from-file=identidade-api-tls-senha=$segredos\identidade-api-tls-senha.txt")
-$segredosIdentidade = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\Identidade\segredos'
-Set-SecretFromFiles 'identidade-material-criptografico' 'identidade' @(
-  "--from-file=certificado-protecao.pfx=$segredosIdentidade\protecao.pfx",
-  "--from-file=chave-servico-usuarios.pem=$segredosIdentidade\servico-usuarios-privada.pem",
-  "--from-file=chave-token-acesso.pem=$segredosIdentidade\token-acesso-privada.pem")
-Set-SecretFromFiles 'usuarios-mysql' 'usuarios' @(
-  "--from-file=username=$segredos\usuarios-mysql-username.txt",
-  "--from-file=password=$segredos\usuarios-mysql-password.txt",
-  "--from-file=root-password=$segredos\usuarios-mysql-root-password.txt")
-Set-SecretFromFiles 'usuarios-api-tls' 'usuarios' @("--from-file=certificado.pfx=$segredos\usuarios-api.pfx")
-Set-SecretFromFiles 'usuarios-api-secrets' 'usuarios' @(
-  "--from-file=ConnectionStrings__Usuarios=$segredos\usuarios-connection-string.txt",
-  "--from-file=AutenticacaoServico__Emissor=$segredos\usuarios-emissor.txt",
-  "--from-file=AutenticacaoServico__Audiencia=$segredos\usuarios-audiencia.txt",
-  "--from-file=AutenticacaoServico__ClienteId=$segredos\usuarios-cliente-id.txt",
-  "--from-file=AutenticacaoServico__EnderecoJwks=$segredos\usuarios-jwks-url.txt",
-  "--from-file=CertificadoTlsSenha=$segredos\usuarios-api-tls-senha.txt")
+kubectl config current-context
+kubectl get namespaces gateway identidade usuarios
+kubectl get secrets -n gateway
+kubectl get secrets -n identidade
+kubectl get secrets -n usuarios
+kubectl get storageclass
 ```
 
-`identidade-chaves-hmac` é opcional e só se aplica durante rotação coordenada de chave. Para uma instalação inicial sem v2, omita essa chamada (o Deployment marca a referência como opcional). Não inclua esse Secret para substituir/remover a chave v1 existente.
-
-Somente durante uma rotação já planejada, crie-o com a nova chave previamente distribuída e preserve também a v1:
-
-```powershell
-$cluster = 'cadastro-lab'
-kind get clusters
-kubectl config use-context "kind-$cluster"
-
-if ((kubectl config current-context) -ne "kind-$cluster") {
-    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
-}
-
-Set-SecretFromFiles 'identidade-chaves-hmac' 'identidade' @("--from-file=Seguranca__ImpressaoDigital__ChavesBase64__v2=$segredos\identidade-hmac-v2.txt")
-```
-
-| Secret | Chaves/formato e uso |
-|---|---|
-| `gateway-api-tls` (`gateway`) | `certificado.pfx`: PFX servidor com chave privada e cadeia; senha fora do arquivo. Montado em `/run/tls/certificado.pfx`. |
-| `gateway-api-secrets` (`gateway`) | `CertificadoTlsSenha`: senha do PFX → `Kestrel__Endpoints__Https__Certificate__Password`. |
-| `laboratorio-ca` (em cada namespace) | `ca.crt`: certificado público PEM da CA; montado em `/run/ca/ca.crt`, referenciado por `SSL_CERT_FILE`. Não contém a chave privada da CA. |
-| `identidade-conexao-mysql` (`identidade`) | `cadeia-conexao`: connection string MySQL textual para `ConnectionStrings__Identidade`, apontando a `mysql.identidade.svc.cluster.local:3306`, database `identidade`. |
-| `identidade-segredos` (`identidade`) | `chave-impressao-digital`: HMAC Base64 com pelo menos 32 bytes; `senha-certificado-protecao`: senha do PFX de Data Protection; `usuarios-emissor`, `usuarios-audiencia`, `usuarios-cliente-id`: valores de validação do JWT de serviço; `usuarios-chave-privada-kid`, `token-acesso-chave-privada-kid`: `kid` existentes; `identidade-api-tls-senha`: senha do certificado TLS do Service. |
-| `identidade-material-criptografico` (`identidade`) | `certificado-protecao.pfx`, `chave-servico-usuarios.pem`, `chave-token-acesso.pem`: PFX de Data Protection e PEM RSA privados existentes, montados somente leitura em `/run/segredos`. |
-| `identidade-chaves-hmac` (`identidade`, opcional) | Variáveis completas `Seguranca__ImpressaoDigital__ChavesBase64__<versão>` durante rotação; manter v1 e fazer rollout coordenado. |
-| `identidade-api-tls` (`identidade`) | `certificado.pfx`: TLS do endpoint HTTPS, distinto do PFX de Data Protection; montado em `/run/tls`. |
-| `identidade-mysql` (`identidade`) / `usuarios-mysql` (`usuarios`) | `username`, `password`, `root-password`: credenciais exclusivas de cada MySQL StatefulSet; env do container MySQL. Não compartilhe usuários/senhas entre bancos. |
-| `usuarios-api-secrets` (`usuarios`) | `ConnectionStrings__Usuarios`: connection string para `mysql.usuarios.svc.cluster.local:3306`, database `usuarios`; `AutenticacaoServico__Emissor`, `__Audiencia`, `__ClienteId`: devem corresponder ao JWT da Identidade; `AutenticacaoServico__EnderecoJwks`: URL HTTPS completa `https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json`; `CertificadoTlsSenha`: senha TLS. |
-| `usuarios-api-tls` (`usuarios`) | `certificado.pfx`: PFX servidor com SAN DNS `usuarios-api.usuarios.svc.cluster.local`, montado em `/run/secrets/usuarios-api-cert.pfx`. |
-
-Os Pods montam somente os arquivos estritamente necessários. Secrets de MySQL precisam usar as mesmas credenciais da connection string do app correspondente. Verifique apenas nomes/chaves e metadados (`kubectl describe secret`); não use `kubectl get secret -o yaml` nem imprima os valores.
-
-Os Secrets do Kubernetes são base64, não criptografia; proteja o cluster/etcd e use um secret manager ou encryption-at-rest em ambientes além deste laboratório.
+A StorageClass local-path precisa estar provisionada por um componente compatível com kind antes de criar os PVCs. Não prossiga com os StatefulSets se ela não existir. Não use kubectl get secret -o yaml nem imprima os valores dos Secrets.
 
 #### 6. Construir as imagens locais
 
