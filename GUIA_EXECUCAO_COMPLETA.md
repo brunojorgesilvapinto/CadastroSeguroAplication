@@ -568,15 +568,20 @@ Instale Docker Desktop com suporte a kind, `kind`, `kubectl`, OpenSSL, .NET SDK 
 #### 2. Verificar kind e kubectl
 
 ```powershell
-kind get clusters
 $cluster = 'cadastro-lab'
-kubectl config current-context
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl cluster-info
 kubectl get nodes -o wide
 kubectl get storageclass
 ```
 
-Se o cluster ainda não existir, crie-o uma vez com `kind create cluster --name $cluster`. Confirme que o contexto exibido é o cluster de laboratório e que `local-path` existe antes de seguir.
+Se o cluster ainda não existir, crie-o uma vez com `kind create cluster --name $cluster`. A seleção e a validação acima devem ser repetidas imediatamente antes de cada bloco `kubectl apply`; operações são interrompidas caso o contexto não seja `kind-cadastro-lab`.
 
 #### 3. Preparar os bancos sem tocar nos volumes atuais
 
@@ -653,6 +658,14 @@ Crie os namespaces antes dos Secrets. Os arquivos de valores simples devem conte
 
 ```powershell
 Set-Location 'C:\Dev\AplicacaoCadastro'
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl apply -f 'Gateway\manifestos\kubernetes\namespace.yaml'
 kubectl apply -f 'Identidade\manifestos\kubernetes\namespace.yaml'
 kubectl apply -f 'Usuarios\manifestos\kubernetes\namespace.yaml'
@@ -684,10 +697,11 @@ Set-SecretFromFiles 'identidade-segredos' 'identidade' @(
   "--from-file=usuarios-chave-privada-kid=$segredos\usuarios-chave-kid.txt",
   "--from-file=token-acesso-chave-privada-kid=$segredos\token-acesso-kid.txt",
   "--from-file=identidade-api-tls-senha=$segredos\identidade-api-tls-senha.txt")
+$segredosIdentidade = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\Identidade\segredos'
 Set-SecretFromFiles 'identidade-material-criptografico' 'identidade' @(
-  "--from-file=certificado-protecao.pfx=$segredos\certificado-protecao.pfx",
-  "--from-file=chave-servico-usuarios.pem=$segredos\chave-servico-usuarios.pem",
-  "--from-file=chave-token-acesso.pem=$segredos\chave-token-acesso.pem")
+  "--from-file=certificado-protecao.pfx=$segredosIdentidade\protecao.pfx",
+  "--from-file=chave-servico-usuarios.pem=$segredosIdentidade\servico-usuarios-privada.pem",
+  "--from-file=chave-token-acesso.pem=$segredosIdentidade\token-acesso-privada.pem")
 Set-SecretFromFiles 'usuarios-mysql' 'usuarios' @(
   "--from-file=username=$segredos\usuarios-mysql-username.txt",
   "--from-file=password=$segredos\usuarios-mysql-password.txt",
@@ -707,6 +721,14 @@ Set-SecretFromFiles 'usuarios-api-secrets' 'usuarios' @(
 Somente durante uma rotação já planejada, crie-o com a nova chave previamente distribuída e preserve também a v1:
 
 ```powershell
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 Set-SecretFromFiles 'identidade-chaves-hmac' 'identidade' @("--from-file=Seguranca__ImpressaoDigital__ChavesBase64__v2=$segredos\identidade-hmac-v2.txt")
 ```
 
@@ -761,6 +783,14 @@ Secrets e a StorageClass `local-path` devem existir antes dos StatefulSets. Apli
 
 ```powershell
 Set-Location 'C:\Dev\AplicacaoCadastro'
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl apply -f 'Gateway\manifestos\kubernetes\namespace.yaml'
 kubectl apply -f 'Identidade\manifestos\kubernetes\namespace.yaml'
 kubectl apply -f 'Usuarios\manifestos\kubernetes\namespace.yaml'
@@ -779,6 +809,14 @@ Os StatefulSets usam MySQL 8.4, um PVC de 5 GiB e um Secret distinto por banco. 
 É seguro preparar os ConfigMaps/Services antes das migrations. **Não aplique ainda os três Deployments**. Para aplicar somente ConfigMaps e Services:
 
 ```powershell
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl apply -n gateway -f 'Gateway\manifestos\kubernetes\configmap.yaml'
 kubectl apply -n gateway -f 'Gateway\manifestos\kubernetes\service.yaml'
 kubectl apply -n identidade -f 'Identidade\manifestos\kubernetes\configmap.yaml'
@@ -794,6 +832,14 @@ As referências a namespaces e os ConfigMaps/Services ficam prontos sem iniciar 
 Para migração de dados, exporte os dois bancos separadamente dos containers locais (passo 3), copie cada dump para o Pod MySQL correspondente e importe somente no database de mesmo nome usando o usuário desse banco (`MYSQL_USER`/`MYSQL_PASSWORD`). Faça isso somente em PVCs recém-criados e vazios: um dump SQL pode conter `DROP TABLE` e reimportá-lo num banco já utilizado substitui os dados do destino.
 
 ```powershell
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 $dumpIdentidade = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\identidade.sql'
 $podIdentidade = (kubectl get pod -n identidade -l app.kubernetes.io/name=mysql -o jsonpath='{.items[0].metadata.name}').Trim()
 kubectl cp $dumpIdentidade "identidade/${podIdentidade}:/tmp/identidade.sql"
@@ -810,6 +856,14 @@ Não remova nem reutilize os volumes de origem. Restrinja os dumps, interrompa/g
 Com o Service MySQL disponível, abra um port-forward em terminal próprio por database; exemplo para Identidade:
 
 ```powershell
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl port-forward --address 127.0.0.1 -n identidade service/mysql 13316:3306
 ```
 
@@ -846,6 +900,14 @@ Depois que cada banco foi restaurado e migrado, aplique a composição Kustomize
 
 ```powershell
 Set-Location 'C:\Dev\AplicacaoCadastro'
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl apply -k 'overlays\kind'
 kubectl rollout status -n usuarios deployment/usuarios-api
 kubectl rollout status -n identidade deployment/identidade-api
@@ -857,6 +919,14 @@ Para rebuild com mesma tag local: `kind load docker-image cadastro-seguro/identi
 #### 12. Verificar prontidão
 
 ```powershell
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl get pods -n gateway
 kubectl get pods -n identidade
 kubectl get pods -n usuarios
@@ -874,6 +944,14 @@ Probes startup/liveness usam `/health/live`; readiness usa `/health/ready` e exi
 Do Pod Gateway para Identidade, Identidade para Usuarios e Usuarios para JWKS, valide DNS, certificado/SAN, cadeia e HTTP usando a CA montada:
 
 ```powershell
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl exec -n gateway deployment/gateway-api -- curl --fail --show-error --cacert /run/ca/ca.crt 'https://identidade-api.identidade.svc.cluster.local/health/live'
 kubectl exec -n identidade deployment/identidade-api -- curl --fail --show-error --cacert /run/ca/ca.crt 'https://usuarios-api.usuarios.svc.cluster.local/health/live'
 kubectl exec -n usuarios deployment/usuarios-api -- curl --fail --show-error --cacert /run/ca/ca.crt 'https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json'
@@ -882,6 +960,14 @@ kubectl exec -n usuarios deployment/usuarios-api -- curl --fail --show-error --c
 Para acessar a plataforma localmente, mantenha este port-forward em terminal próprio:
 
 ```powershell
+$cluster = 'cadastro-lab'
+kind get clusters
+kubectl config use-context "kind-$cluster"
+
+if ((kubectl config current-context) -ne "kind-$cluster") {
+    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
+}
+
 kubectl port-forward --address 127.0.0.1 -n gateway service/gateway-api 8443:443
 ```
 
