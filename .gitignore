@@ -1,0 +1,24 @@
+# Visual Studio
+.vs/
+*.suo
+*.user
+
+# .NET build and test artifacts
+**/bin/
+**/obj/
+**/TestResults/
+
+# Local configuration and secrets
+.env
+.env.*
+secrets/
+
+# Certificates and key material
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+*.crt
+*.cer
