@@ -94,7 +94,7 @@ foreach ($secret in $expectedSecrets) {
 }
 
 # A chave privada da CA permanece na pasta local protegida; somente o certificado público é distribuído.
-Invoke-OpenSsl @('req','-x509','-newkey','rsa:4096','-sha256','-days','3650','-keyout',(Join-Path $secretDirectory 'lab-ca.key'),'-out',(Join-Path $secretDirectory 'lab-ca.crt'),'-subj','/CN=AplicacaoCadastro laboratorio CA')
+Invoke-OpenSsl @('req','-x509','-newkey','rsa:4096','-sha256','-days','3650','-nodes','-keyout',(Join-Path $secretDirectory 'lab-ca.key'),'-out',(Join-Path $secretDirectory 'lab-ca.crt'),'-subj','/CN=AplicacaoCadastro laboratorio CA')
 $gatewayTls = New-ServerPfx 'gateway-api' 'gateway-api.gateway.svc.cluster.local'
 $identidadeTls = New-ServerPfx 'identidade-api' 'identidade-api.identidade.svc.cluster.local'
 $usuariosTls = New-ServerPfx 'usuarios-api' 'usuarios-api.usuarios.svc.cluster.local'
