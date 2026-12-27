@@ -599,12 +599,12 @@ O script:
 Execute uma única vez, em PowerShell, a partir do workspace atualizado:
 
 ```powershell
-Set-Location 'C:DevAplicacaoCadastro'
+Set-Location 'C:/Dev/AplicacaoCadastro'
 git pull origin main
-.scriptskubernetesInitialize-KindSecrets.ps1
+./scripts/kubernetes/Initialize-KindSecrets.ps1
 ```
 
-Os arquivos são armazenados em %LOCALAPPDATA%AplicacaoCadastrokubernetes-segredos, com ACL restrita ao usuário atual. Preserve essa pasta enquanto o cluster/dados estiverem em uso: ela contém a CA privada, chaves RS256, PFX de Data Protection e credenciais de recuperação. Não a versione, não a apague e não execute novamente o script sobre um ambiente existente. Para outro cluster/instalação, use uma pasta de segredos nova e um nome de cluster distinto.
+Os arquivos são armazenados em %LOCALAPPDATA%/AplicacaoCadastro/kubernetes-segredos, com ACL restrita ao usuário atual. Preserve essa pasta enquanto o cluster/dados estiverem em uso: ela contém a CA privada, chaves RS256, PFX de Data Protection e credenciais de recuperação. Não a versione, não a apague e não execute novamente o script sobre um ambiente existente. Para outro cluster/instalação, use uma pasta de segredos nova e um nome de cluster distinto.
 
 O script não instala provisioner de volumes, não cria StatefulSets e não inicia APIs. Ele apenas cria namespaces e Secrets. Em ambiente real, prefira um secret manager integrado e encryption-at-rest do etcd; Secrets Kubernetes isolados são codificados em base64 e não constituem criptografia por si só.
 
