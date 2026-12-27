@@ -563,7 +563,7 @@ Os overlays herdam os manifestos-base e podem usar `patches` para hostnames, ré
 
 #### 1. Pré-requisitos
 
-Instale Docker Desktop com suporte a kind, `kind`, `kubectl`, OpenSSL, .NET SDK 10, `dotnet-ef` 10.0.12 e um cliente `docker`. Para criar o PVC, o cluster precisa de StorageClass `local-path` provisionada por um provisioner compatível com kind. Revise e instale o provisioner aprovado para o ambiente; os manifestos não instalam componentes de infraestrutura de terceiros.
+Instale Docker Desktop com suporte a kind, `kind`, `kubectl`, OpenSSL e um cliente `docker`. O SDK .NET 10 e `dotnet-ef` 10.0.12 são necessários apenas durante o build das imagens de migration, não para executar os Jobs no cluster. Para criar o PVC, o cluster precisa de StorageClass `local-path` provisionada por um provisioner compatível com kind. Revise e instale o provisioner aprovado para o ambiente; os manifestos não instalam componentes de infraestrutura de terceiros.
 
 #### 2. Verificar kind e kubectl
 
@@ -736,8 +736,10 @@ Set-Location 'C:\Dev\AplicacaoCadastro\Gateway'
 docker build -t cadastro-seguro/gateway:local -f Dockerfile .
 Set-Location 'C:\Dev\AplicacaoCadastro\Identidade'
 docker build -t cadastro-seguro/identidade:local -f Dockerfile .
+docker build -t cadastro-seguro/identidade-migracoes:local -f Dockerfile.migracoes .
 Set-Location 'C:\Dev\AplicacaoCadastro\Usuarios'
 docker build -t cadastro-seguro/usuarios:local -f Dockerfile .
+docker build -t cadastro-seguro/usuarios-migracoes:local -f Dockerfile.migracoes .
 ```
 
 Os Dockerfiles mantêm a versão .NET 10 existente. As tags `:local` servem apenas ao kind e não são publicadas.
@@ -748,7 +750,9 @@ Os Dockerfiles mantêm a versão .NET 10 existente. As tags `:local` servem apen
 $cluster = 'cadastro-lab'
 kind load docker-image cadastro-seguro/gateway:local --name $cluster
 kind load docker-image cadastro-seguro/identidade:local --name $cluster
+kind load docker-image cadastro-seguro/identidade-migracoes:local --name $cluster
 kind load docker-image cadastro-seguro/usuarios:local --name $cluster
+kind load docker-image cadastro-seguro/usuarios-migracoes:local --name $cluster
 foreach ($node in (kind get nodes --name $cluster)) {
   docker exec $node crictl images | Select-String 'cadastro-seguro/(gateway|identidade|usuarios)(-migracoes)?'
 }
