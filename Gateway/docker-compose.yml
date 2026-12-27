@@ -1,0 +1,12 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: "8080"
+      AllowedHosts: "${GATEWAY_ALLOWED_HOSTS:-localhost;127.0.0.1}"
+      ReverseProxy__Clusters__identidade__Destinations__identidade__Address: "${GATEWAY_IDENTIDADE_ENDERECO:-http://host.docker.internal:5121/}"
+    ports:
+      - "127.0.0.1:${GATEWAY_PORTA_HOST:-8080}:8080"

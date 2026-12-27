@@ -1,0 +1,140 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identidade-api
+  labels:
+    app.kubernetes.io/name: identidade
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: identidade
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: identidade
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 64198
+        runAsGroup: 64198
+        fsGroup: 64198
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: identidade-api
+          image: aplicacao-cadastro/identidade-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: identidade-configuracao
+            - secretRef:
+                name: identidade-chaves-hmac
+                optional: true
+          env:
+            - name: ConnectionStrings__Identidade
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-conexao-mysql
+                  key: cadeia-conexao
+            - name: Seguranca__ImpressaoDigital__ChaveBase64
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-segredos
+                  key: chave-impressao-digital
+            - name: ProtecaoDados__Certificado__Senha
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-segredos
+                  key: senha-certificado-protecao
+            - name: Usuarios__Autenticacao__Emissor
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-segredos
+                  key: usuarios-emissor
+            - name: Usuarios__Autenticacao__Audiencia
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-segredos
+                  key: usuarios-audiencia
+            - name: Usuarios__Autenticacao__ClienteId
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-segredos
+                  key: usuarios-cliente-id
+            - name: Usuarios__Autenticacao__ChavePrivada__Kid
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-segredos
+                  key: usuarios-chave-privada-kid
+            - name: Autenticacao__TokenAcesso__ChavePrivada__Kid
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-segredos
+                  key: token-acesso-chave-privada-kid
+          volumeMounts:
+            - name: segredos
+              mountPath: /run/segredos
+              readOnly: true
+            - name: temporarios
+              mountPath: /tmp
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: segredos
+          secret:
+            secretName: identidade-material-criptografico
+            defaultMode: 0440
+            items:
+              - key: certificado-protecao.pfx
+                path: certificado-protecao.pfx
+              - key: chave-servico-usuarios.pem
+                path: chave-servico-usuarios.pem
+              - key: chave-token-acesso.pem
+                path: chave-token-acesso.pem
+        - name: temporarios
+          emptyDir:
+            sizeLimit: 64Mi

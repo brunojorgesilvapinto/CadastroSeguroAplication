@@ -1,0 +1,50 @@
+services:
+  mysql-usuarios:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: usuarios
+      MYSQL_USER: ${USUARIOS_MYSQL_USER:?Defina USUARIOS_MYSQL_USER em ambiente local externo}
+      MYSQL_PASSWORD: ${USUARIOS_MYSQL_PASSWORD:?Defina USUARIOS_MYSQL_PASSWORD em ambiente local externo}
+      MYSQL_ROOT_PASSWORD: ${USUARIOS_MYSQL_ROOT_PASSWORD:?Defina USUARIOS_MYSQL_ROOT_PASSWORD em ambiente local externo}
+    ports:
+      - "127.0.0.1:${USUARIOS_MYSQL_PORT_HOST:-13307}:3306"
+    volumes:
+      - dados-mysql-usuarios:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping --host=127.0.0.1 --user=root --password=\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  api-usuarios:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      mysql-usuarios:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: 8080
+      AllowedHosts: ${USUARIOS_ALLOWED_HOSTS:?Defina hosts específicos em USUARIOS_ALLOWED_HOSTS}
+      ConnectionStrings__Usuarios: "Server=mysql-usuarios;Port=3306;Database=usuarios;User=${USUARIOS_MYSQL_USER:?Defina USUARIOS_MYSQL_USER};Password=${USUARIOS_MYSQL_PASSWORD:?Defina USUARIOS_MYSQL_PASSWORD}"
+      AutenticacaoServico__Emissor: ${USUARIOS_AUTENTICACAO_EMISSOR:?Defina o emissor esperado}
+      AutenticacaoServico__Audiencia: ${USUARIOS_AUTENTICACAO_AUDIENCIA:?Defina a audiência esperada}
+      AutenticacaoServico__ClienteId: ${USUARIOS_AUTENTICACAO_CLIENTE_ID:?Defina o cliente de serviço autorizado}
+      AutenticacaoServico__EnderecoJwks: ${USUARIOS_AUTENTICACAO_ENDERECO_JWKS:?Defina o endereço JWKS externo}
+      AutenticacaoServico__TempoLimiteJwksSegundos: ${USUARIOS_TEMPO_LIMITE_JWKS_SEGUNDOS:-5}
+      AutenticacaoServico__RetryAfterSegundos: ${USUARIOS_RETRY_AFTER_SEGUNDOS:-5}
+      AutenticacaoServico__ToleranciaRelogioSegundos: ${USUARIOS_TOLERANCIA_RELOGIO_SEGUNDOS:-60}
+      Proxies__EnderecosConfiaveis: ${USUARIOS_PROXIES_CONFIAVEIS:-}
+    ports:
+      - "${USUARIOS_PORTA_HOST:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health/live"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  dados-mysql-usuarios:

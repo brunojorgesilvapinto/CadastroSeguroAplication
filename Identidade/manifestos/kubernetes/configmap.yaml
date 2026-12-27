@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: identidade-configuracao
+  labels:
+    app.kubernetes.io/name: identidade
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ASPNETCORE_HTTP_PORTS: "8080"
+  AllowedHosts: "identidade-api;identidade-api.identidade.svc.cluster.local"
+  Seguranca__ImpressaoDigital__VersaoChaveAtiva: "v1"
+  ConnectionStrings__Identidade: "Server=mysql.identidade.svc.cluster.local;Port=3306;Database=identidade"
+  ProtecaoDados__NomeAplicacao: "Identidade"
+  ProtecaoDados__Certificado__Caminho: "/run/segredos/certificado-protecao.pfx"
+  Usuarios__EnderecoBase: ""
+  Usuarios__TempoLimiteSegundos: "10"
+  Usuarios__Autenticacao__DuracaoTokenSegundos: "300"
+  Autenticacao__TokenAcesso__Emissor: "Identidade"
+  Autenticacao__TokenAcesso__Audiencia: "AplicacaoCadastro"
+  Autenticacao__TokenAcesso__DuracaoSegundos: "900"
+  Autenticacao__TokenAcesso__ChavePrivada__CaminhoArquivo: "/run/segredos/chave-token-acesso.pem"
+  Usuarios__Autenticacao__ChavePrivada__CaminhoArquivo: "/run/segredos/chave-servico-usuarios.pem"
+  CaixaSaida__TentativasSincronas: "2"
+  CaixaSaida__IntervaloConsultaSegundos: "30"
+  CaixaSaida__IntervaloInicialSegundos: "5"
+  CaixaSaida__FatorCrescimento: "2"
+  CaixaSaida__IntervaloMaximoMinutos: "15"
+  CaixaSaida__JitterHabilitado: "true"
+  CaixaSaida__DuracaoConcessaoSegundos: "45"
+  CaixaSaida__IntervaloRenovacaoConcessaoSegundos: "15"
+  CaixaSaida__MaximoEventosPorCiclo: "20"
+  LimitesRequisicoes__JanelaSegundos: "60"
+  LimitesRequisicoes__CadastrosPorJanela: "10"
+  LimitesRequisicoes__AutenticacoesPorJanela: "5"
+  LimitesRequisicoes__ConsultasCadastroPorJanela: "10"
+  LimitesRequisicoes__OperacoesRefreshPorJanela: "10"
+  LimitesRequisicoes__TempoLimiteSegundos: "3"

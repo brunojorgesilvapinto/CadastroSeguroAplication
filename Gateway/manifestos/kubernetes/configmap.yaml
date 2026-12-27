@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-configuracao
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ASPNETCORE_HTTP_PORTS: "8080"
+  AllowedHosts: "gateway-api;gateway-api.default.svc.cluster.local"
+  ReverseProxy__Clusters__identidade__Destinations__identidade__Address: "http://identidade-api:80/"

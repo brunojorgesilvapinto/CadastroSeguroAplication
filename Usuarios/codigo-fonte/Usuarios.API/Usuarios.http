@@ -1,0 +1,45 @@
+@baseUrl = https://localhost:7197
+@tokenServico = substitua-por-token-de-servico-emitido-pela-identidade
+@identidadeId = 7d1a2b3c-4e5f-4a6b-8c9d-0e1f2a3b4c5d
+@chaveOutbox = 6a0b1c2d-3e4f-4a5b-8c9d-0e1f2a3b4c5d
+
+### Criar perfil: espera 201 sem corpo
+POST {{baseUrl}}/api/v1/usuarios
+Authorization: Bearer {{tokenServico}}
+Idempotency-Key: {{chaveOutbox}}
+Content-Type: application/json
+
+{
+  "IdentidadeId": "{{identidadeId}}"
+}
+
+### Repetir a mesma chave e conteúdo: espera 200 sem corpo
+POST {{baseUrl}}/api/v1/usuarios
+Authorization: Bearer {{tokenServico}}
+Idempotency-Key: {{chaveOutbox}}
+Content-Type: application/json
+
+{
+  "IdentidadeId": "{{identidadeId}}"
+}
+
+### Chave inválida: espera 400
+POST {{baseUrl}}/api/v1/usuarios
+Authorization: Bearer {{tokenServico}}
+Idempotency-Key: chave-invalida
+Content-Type: application/json
+
+{
+  "IdentidadeId": "{{identidadeId}}"
+}
+
+### Propriedade adicional não permitida: espera 400
+POST {{baseUrl}}/api/v1/usuarios
+Authorization: Bearer {{tokenServico}}
+Idempotency-Key: {{chaveOutbox}}
+Content-Type: application/json
+
+{
+  "IdentidadeId": "{{identidadeId}}",
+  "CampoNaoPrevisto": "nao-permitido"
+}
