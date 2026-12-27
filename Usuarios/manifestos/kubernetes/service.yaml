@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: usuarios-api
+  labels:
+    app.kubernetes.io/name: usuarios-api
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: usuarios-api
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+      protocol: TCP

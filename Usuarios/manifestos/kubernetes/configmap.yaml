@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: usuarios-api-configuracao
+  labels:
+    app.kubernetes.io/name: usuarios-api
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ASPNETCORE_HTTP_PORTS: "8080"
+  ASPNETCORE_HTTPS_PORT: "8443"
+  Kestrel__Endpoints__Http__Url: "http://+:8080"
+  Kestrel__Endpoints__Https__Url: "https://+:8443"
+  Kestrel__Endpoints__Https__Certificate__Path: "/run/secrets/usuarios-api-cert.pfx"
+  AllowedHosts: "usuarios-api;usuarios-api.default.svc.cluster.local"
+  Proxies__EnderecosConfiaveis: ""
+  VerificacoesSaude__TempoLimiteSegundos: "3"
