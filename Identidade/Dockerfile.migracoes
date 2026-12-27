@@ -1,0 +1,20 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0
+WORKDIR /workspace
+
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    NUGET_PACKAGES=/opt/nuget \
+    DOTNET_CLI_HOME=/tmp/dotnet-home
+
+RUN mkdir -p /opt/nuget /opt/dotnet-tools
+
+COPY codigo-fonte/ codigo-fonte/
+RUN dotnet restore codigo-fonte/Identidade.Infraestrutura/Identidade.Infraestrutura.csproj \
+    && dotnet build codigo-fonte/Identidade.Infraestrutura/Identidade.Infraestrutura.csproj --configuration Release --no-restore \
+    && dotnet tool install --tool-path /opt/dotnet-tools dotnet-ef --version 10.0.12 \
+    && chmod -R a+rX /opt/nuget /opt/dotnet-tools /workspace
+
+USER 1654:1654
+
+ENTRYPOINT ["/opt/dotnet-tools/dotnet-ef", "database", "update", "--project", "codigo-fonte/Identidade.Infraestrutura/Identidade.Infraestrutura.csproj", "--startup-project", "codigo-fonte/Identidade.Infraestrutura/Identidade.Infraestrutura.csproj", "--context", "ContextoIdentidade", "--no-build", "--configuration", "Release"]

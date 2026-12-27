@@ -56,7 +56,7 @@ O endpoint de criação exige JWT de serviço válido; não incluir token verdad
 
 Usuarios tem namespace e MySQL próprios e atende HTTPS pelo Service `usuarios-api:443`. O JWKS é consultado por HTTPS em `https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json`; a CA e os SANs são necessários e a validação TLS permanece habilitada.
 
-O runbook em [GUIA_EXECUCAO_COMPLETA.md](../../GUIA_EXECUCAO_COMPLETA.md), seção 11, contém as chaves dos Secrets, configuração do banco exclusivo, importação sem apagar volumes locais, migrations antes dos Deployments, testes e comandos PowerShell. A API não executa migrations no startup; JWKS não altera liveness/readiness.
+O runbook em [GUIA_EXECUCAO_COMPLETA.md](../../GUIA_EXECUCAO_COMPLETA.md), seção 11, contém as chaves dos Secrets, criação do MySQL vazio no cluster e execução do Job `migration-job.yaml` usando a imagem `cadastro-seguro/usuarios-migracoes:local`. O Job consome a connection string do Secret e aplica as migrations versionadas sem depender de banco, dump ou volume local. A API não executa migrations no startup; JWKS não altera liveness/readiness.
 
 Renderize sem aplicar:
 

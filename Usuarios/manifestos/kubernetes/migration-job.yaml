@@ -1,0 +1,57 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrar-schema
+  namespace: usuarios
+  labels:
+    app.kubernetes.io/name: usuarios-migrations
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: usuarios-migrations
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        fsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migracoes
+          image: cadastro-seguro/usuarios-migracoes:local
+          imagePullPolicy: Never
+          env:
+            - name: ConnectionStrings__Usuarios
+              valueFrom:
+                secretKeyRef:
+                  name: usuarios-api-secrets
+                  key: ConnectionStrings__Usuarios
+            - name: DOTNET_CLI_HOME
+              value: /tmp/dotnet-home
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: temporarios
+              mountPath: /tmp
+      volumes:
+        - name: temporarios
+          emptyDir:
+            sizeLimit: 128Mi

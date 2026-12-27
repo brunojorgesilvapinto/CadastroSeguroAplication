@@ -538,11 +538,11 @@ docker volume rm dados-mysql-identidade dados-mysql-usuarios
 
 ## 11. Kubernetes e Istio
 
-O runbook abaixo é a sequência única para o laboratório `kind`. Os manifestos podem ser renderizados sem cluster. **Nenhum manifesto foi aplicado por este guia.** O `Deployment` das APIs só deve ser aplicado depois que os bancos tiverem sido restaurados e suas migrations controladas concluídas; por isso a implantação é intencionalmente dividida em fases, em vez de iniciar Pods antes do schema.
+O runbook abaixo instala a aplicação do zero no laboratório `kind`. Os manifestos podem ser renderizados sem cluster. **Nenhum manifesto foi aplicado por este guia.** Os StatefulSets criam bancos vazios; imagens e Jobs de migration aplicam o schema versionado no próprio cluster antes dos Deployments das APIs. A instalação não exporta, copia nem importa dados de máquinas ou bancos locais.
 
 ### 11.1. Arquitetura e Kustomize
 
-Cada serviço permanece independente e tem namespace próprio: `gateway`, `identidade` e `usuarios`. Gateway não possui banco. Identidade e Usuarios têm StatefulSet MySQL, Service e PVC independentes em seus namespaces. O PVC `local-path` é apropriado ao laboratório kind; os dados ficam nos nós Docker do kind e não sobrevivem à remoção do cluster, portanto mantenha backup externo. O MySQL local atual e seus volumes não são alterados.
+Cada serviço permanece independente e tem namespace próprio: `gateway`, `identidade` e `usuarios`. Gateway não possui banco. Identidade e Usuarios têm StatefulSet MySQL, Service e PVC independentes em seus namespaces. O PVC `local-path` é apropriado ao laboratório kind; os dados ficam nos nós Docker do kind e não sobrevivem à remoção do cluster, portanto mantenha backup externo dos dados do próprio cluster conforme a política do ambiente. A instalação inicial não depende de containers, volumes, dumps ou dados locais.
 
 Os três Services de APIs atendem **somente HTTPS** na porta 443 → container 8443. A Identidade chama Usuarios em `https://usuarios-api.usuarios.svc.cluster.local/`; Usuarios busca JWKS em `https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json`; YARP chama Identidade em `https://identidade-api.identidade.svc.cluster.local/`. Certificados de servidor têm SAN para esses FQDNs e a CA do laboratório é montada como confiável em cada consumidor (`SSL_CERT_FILE`). Validação TLS permanece habilitada. `AllowedHosts` e Host das probes usam os DNS dos Services; se houver host público/Ingress, inclua-o por overlay e mantenha a lista específica.
 
@@ -583,32 +583,11 @@ kubectl get storageclass
 
 Se o cluster ainda não existir, crie-o uma vez com `kind create cluster --name $cluster`. A seleção e a validação acima devem ser repetidas imediatamente antes de cada bloco `kubectl apply`; operações são interrompidas caso o contexto não seja `kind-cadastro-lab`.
 
-#### 3. Preparar os bancos sem tocar nos volumes atuais
+#### 3. Provisionar bancos vazios no cluster
 
-Os Compose locais mantêm MySQL 8.4 separados e publicados apenas em loopback; Pods não usam `localhost` do Windows. Os manifestos criam bancos separados `identidade` e `usuarios` no cluster, cada um com seu PVC. Gere backup lógico externo de cada banco numa janela consistente, sem apagar nem modificar os containers/volumes de origem. Restringa acesso aos dumps, pois podem conter dados pessoais. Exemplo para Identidade (repita em `Usuarios` com `mysql-usuarios` e `usuarios`):
+Não faça backup, exportação, cópia ou importação de bancos locais. Os StatefulSets criam dois MySQL 8.4 vazios, com PVCs, databases e usuários independentes. O entrypoint oficial da imagem MySQL cria database e usuário de aplicação quando o volume está vazio.
 
-```powershell
-Set-Location 'C:\Dev\AplicacaoCadastro\Identidade'
-$origem = (docker compose ps -q mysql-identidade).Trim()
-if (-not $origem) { throw 'Container MySQL de Identidade não está em execução.' }
-$dumpIdentidade = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\identidade.sql'
-New-Item -ItemType Directory -Force (Split-Path $dumpIdentidade) | Out-Null
-$comandoDump = 'docker exec {0} sh -c "MYSQL_PWD=$MYSQL_PASSWORD mysqldump --user=$MYSQL_USER --no-create-db --single-transaction --routines --triggers --databases identidade" > "{1}"' -f $origem, $dumpIdentidade
-& $env:ComSpec /d /c $comandoDump
-if ($LASTEXITCODE -ne 0) { throw 'Exportação do MySQL de Identidade falhou.' }
-```
-
-O redirecionamento feito por `cmd.exe` mantém o fluxo nativo do dump sem conversão de encoding do PowerShell. Repita com `mysql-usuarios`/`usuarios`, gravando em `usuarios.sql`; valide ambos por ferramenta aprovada. Não prossiga sem cópia consistente e validada. O backup não é versionado.
-
-```powershell
-Set-Location 'C:\Dev\AplicacaoCadastro\Usuarios'
-$origem = (docker compose ps -q mysql-usuarios).Trim()
-if (-not $origem) { throw 'Container MySQL de Usuarios não está em execução.' }
-$dumpUsuarios = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\usuarios.sql'
-$comandoDump = 'docker exec {0} sh -c "MYSQL_PWD=$MYSQL_PASSWORD mysqldump --user=$MYSQL_USER --no-create-db --single-transaction --routines --triggers --databases usuarios" > "{1}"' -f $origem, $dumpUsuarios
-& $env:ComSpec /d /c $comandoDump
-if ($LASTEXITCODE -ne 0) { throw 'Exportação do MySQL de Usuarios falhou.' }
-```
+Gere credenciais independentes e salve nos arquivos externos consumidos pelo passo 5: `identidade-mysql-username.txt`, `identidade-mysql-password.txt`, `identidade-mysql-root-password.txt`, e os equivalentes `usuarios-mysql-*.txt`. As connection strings devem apontar para `mysql.identidade.svc.cluster.local:3306/identidade` e `mysql.usuarios.svc.cluster.local:3306/usuarios`, com as credenciais de aplicação correspondentes. Os Jobs de migration usarão os mesmos Secrets dos respectivos serviços.
 
 #### 4. Preparar certificados e CA
 
@@ -771,7 +750,7 @@ kind load docker-image cadastro-seguro/gateway:local --name $cluster
 kind load docker-image cadastro-seguro/identidade:local --name $cluster
 kind load docker-image cadastro-seguro/usuarios:local --name $cluster
 foreach ($node in (kind get nodes --name $cluster)) {
-  docker exec $node crictl images | Select-String 'cadastro-seguro/(gateway|identidade|usuarios)'
+  docker exec $node crictl images | Select-String 'cadastro-seguro/(gateway|identidade|usuarios)(-migracoes)?'
 }
 ```
 
@@ -827,76 +806,33 @@ kubectl apply -n usuarios -f 'Usuarios\manifestos\kubernetes\service.yaml'
 
 As referências a namespaces e os ConfigMaps/Services ficam prontos sem iniciar containers de API. Aplique os Deployments apenas após o passo 10.
 
-#### 10. Restaurar dados e executar migrations controladas
+#### 10. Aplicar migrations com Jobs Kubernetes
 
-Para migração de dados, exporte os dois bancos separadamente dos containers locais (passo 3), copie cada dump para o Pod MySQL correspondente e importe somente no database de mesmo nome usando o usuário desse banco (`MYSQL_USER`/`MYSQL_PASSWORD`). Faça isso somente em PVCs recém-criados e vazios: um dump SQL pode conter `DROP TABLE` e reimportá-lo num banco já utilizado substitui os dados do destino.
+Com os StatefulSets MySQL prontos e as imagens `cadastro-seguro/identidade-migracoes:local` e `cadastro-seguro/usuarios-migracoes:local` carregadas no kind, execute os Jobs. Eles consomem as connection strings dos Secrets e aplicam as migrations versionadas dentro do cluster; não há port-forward, SDK local, dump SQL ou importação.
 
 ```powershell
+Set-Location 'C:\Dev\AplicacaoCadastro'
 $cluster = 'cadastro-lab'
 kind get clusters
 kubectl config use-context "kind-$cluster"
+if ((kubectl config current-context) -ne "kind-$cluster") { throw 'Contexto Kubernetes incorreto. Operação cancelada.' }
 
-if ((kubectl config current-context) -ne "kind-$cluster") {
-    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
-}
+kubectl delete job migrar-schema -n identidade --ignore-not-found
+kubectl apply -n identidade -f 'Identidade\manifestos\kubernetes\migration-job.yaml'
+kubectl wait -n identidade --for=condition=complete job/migrar-schema --timeout=10m
+if ($LASTEXITCODE -ne 0) { kubectl logs -n identidade job/migrar-schema; throw 'Migration de Identidade falhou.' }
 
-$dumpIdentidade = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\identidade.sql'
-$podIdentidade = (kubectl get pod -n identidade -l app.kubernetes.io/name=mysql -o jsonpath='{.items[0].metadata.name}').Trim()
-kubectl cp $dumpIdentidade "identidade/${podIdentidade}:/tmp/identidade.sql"
-kubectl exec -n identidade $podIdentidade -- sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --user="$MYSQL_USER" --database=identidade --default-character-set=utf8mb4 < /tmp/identidade.sql'
-
-$dumpUsuarios = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\backups\usuarios.sql'
-$podUsuarios = (kubectl get pod -n usuarios -l app.kubernetes.io/name=mysql -o jsonpath='{.items[0].metadata.name}').Trim()
-kubectl cp $dumpUsuarios "usuarios/${podUsuarios}:/tmp/usuarios.sql"
-kubectl exec -n usuarios $podUsuarios -- sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --user="$MYSQL_USER" --database=usuarios --default-character-set=utf8mb4 < /tmp/usuarios.sql'
+kubectl delete job migrar-schema -n usuarios --ignore-not-found
+kubectl apply -n usuarios -f 'Usuarios\manifestos\kubernetes\migration-job.yaml'
+kubectl wait -n usuarios --for=condition=complete job/migrar-schema --timeout=10m
+if ($LASTEXITCODE -ne 0) { kubectl logs -n usuarios job/migrar-schema; throw 'Migration de Usuarios falhou.' }
 ```
 
-Não remova nem reutilize os volumes de origem. Restrinja os dumps, interrompa/gracie escritas durante o snapshot e valide a contagem/consistência com consultas read-only antes do corte. Faça backup do PVC do laboratório antes de uma migração de schema.
-
-Com o Service MySQL disponível, abra um port-forward em terminal próprio por database; exemplo para Identidade:
-
-```powershell
-$cluster = 'cadastro-lab'
-kind get clusters
-kubectl config use-context "kind-$cluster"
-
-if ((kubectl config current-context) -ne "kind-$cluster") {
-    throw 'Contexto Kubernetes incorreto. Operação cancelada.'
-}
-
-kubectl port-forward --address 127.0.0.1 -n identidade service/mysql 13316:3306
-```
-
-Em outro terminal, carregue a connection string do arquivo externo correspondente (não a imprima), e execute a migration explicitamente. Para Usuarios use porta local `13317`, `ConnectionStrings__Usuarios`, solução/projeto e contexto de Usuarios:
-
-```powershell
-Set-Location 'C:\Dev\AplicacaoCadastro\Identidade'
-$segredos = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\kubernetes-segredos'
-$env:ConnectionStrings__Identidade = Get-Content -Raw "$segredos\identidade-connection-string-local.txt"
-try {
-  dotnet ef database update --project 'codigo-fonte\Identidade.Infraestrutura\Identidade.Infraestrutura.csproj' --startup-project 'codigo-fonte\Identidade.Infraestrutura\Identidade.Infraestrutura.csproj'
-  if ($LASTEXITCODE -ne 0) { throw 'Migration de Identidade falhou.' }
-} finally { Remove-Item Env:\ConnectionStrings__Identidade -ErrorAction SilentlyContinue }
-```
-
-Para Usuarios, encaminhe `service/mysql` na porta local `13317` em outro terminal, copie o dump `usuarios.sql` ao Pod e importe-o em `usuarios` com o mesmo procedimento. Depois:
-
-```powershell
-Set-Location 'C:\Dev\AplicacaoCadastro\Usuarios'
-$segredos = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\kubernetes-segredos'
-dotnet tool restore
-$env:ConnectionStrings__Usuarios = Get-Content -Raw "$segredos\usuarios-connection-string-local.txt"
-try {
-  dotnet tool run dotnet-ef database update --project 'codigo-fonte\Usuarios.Infraestrutura\Usuarios.Infraestrutura.csproj' --startup-project 'codigo-fonte\Usuarios.Infraestrutura\Usuarios.Infraestrutura.csproj' --context ContextoUsuarios
-  if ($LASTEXITCODE -ne 0) { throw 'Migration de Usuarios falhou.' }
-} finally { Remove-Item Env:\ConnectionStrings__Usuarios -ErrorAction SilentlyContinue }
-```
-
-As connection strings locais são arquivos externos diferentes das strings de cluster dos Secrets; devem apontar a `127.0.0.1:13316` (Identidade) e `127.0.0.1:13317` (Usuarios), mantendo database/credencial próprios. Verifique exit code antes de limpar variável. As APIs não executam migrations no startup.
+As imagens `*-migracoes` usam o SDK .NET 10 e `dotnet-ef` 10.0.12; compilam o projeto de Infraestrutura durante o build e executam o EF CLI no cluster. A connection string é lida do Secret em runtime e não é embutida na imagem. O histórico `__EFMigrationsHistory` impede que migrations já aplicadas sejam repetidas. Para nova execução, remova somente o Job anterior e recrie-o; não remova PVCs, StatefulSets ou dados. Em caso de falha, consulte os logs, corrija a causa e recrie o Job. Não aplique os Deployments se qualquer Job falhar.
 
 #### 11. Aplicar e atualizar Deployments
 
-Depois que cada banco foi restaurado e migrado, aplique a composição Kustomize completa (inclui namespaces, ConfigMaps, Services, Deployments e MySQL) ou aplique o `deployment.yaml` por serviço:
+Somente depois que os dois Jobs terminarem com sucesso, aplique a composição Kustomize completa (inclui namespaces, ConfigMaps, Services, Deployments e MySQL) ou aplique o `deployment.yaml` por serviço:
 
 ```powershell
 Set-Location 'C:\Dev\AplicacaoCadastro'
@@ -1006,7 +942,7 @@ Istio não é requisito para o primeiro deploy e não substitui TLS de aplicaç�
 | Gateway health OK, rota falha | `/health/ready` apenas checa configuração local | Gateway health não chama Identidade; verifique destino em separado |
 | Container não inicia/health unhealthy | `docker compose config --quiet`, `docker compose ps`, `docker compose logs` | Preencha variáveis exigidas, confira arquivos PEM/PFX montados, portas, imagens e healthcheck |
 | HTTP local recusado para integração | Erro de validação de `Usuarios:EnderecoBase` ou JWKS | HTTP permitido somente em Development + opt-in explícito + loopback. Não use `host.docker.internal` como se fosse loopback |
-| Pod não fica pronto | `kubectl describe pod`, logs, readiness 503 | Verifique secrets, imagePull, DB migrado, hosts nas probes, DNS/namespace, PFX e TLS. Liveness pode seguir saudável com DB ausente |
+| Pod não fica pronto | `kubectl describe pod`, logs, readiness 503 | Verifique Secrets, imagePull, StatefulSet MySQL, sucesso do Job `migrar-schema`, hosts nas probes, DNS/namespace, PFX e TLS. Liveness pode seguir saudável com DB/schema ausente |
 | Service entre namespaces não resolve | `kubectl get svc -A`, DNS FQDN | Use DNS `service.namespace.svc.cluster.local`; Service sem namespace no manifesto vai para namespace aplicado |
 | `kubectl apply --dry-run` falha | Conferir current context e mensagem da API | Distinga validação offline/Kustomize da validação server-side; não aplique em contexto ativo não autorizado |
 | Istio não roteia entre versões | `istioctl analyze`, `kubectl get virtualservice,destinationrule -A` | Nenhum recurso/label de versão existe neste workspace; prepare política e deployments versionados antes do teste |
@@ -1044,7 +980,7 @@ Os projetos de teste de integração usam Testcontainers.MySql 4.17.0, portanto 
 ### Máquina e infraestrutura
 - [ ] SDK .NET 10 disponível; em `Gateway`, SDK compatível com `global.json`.
 - [ ] Docker Desktop, `docker compose` e OpenSSL verificados.
-- [ ] MySQL 8.4 de Identidade e Usuarios disponíveis em bancos independentes; volumes Docker locais de origem preservados.
+- [ ] MySQL 8.4 de Identidade e Usuarios provisionados no Kubernetes com PVCs e credenciais independentes; nenhuma dependência de bancos/volumes locais.
 - [ ] Databases `identidade` e `usuarios` e usuários com acesso isolado criados.
 - [ ] Migrations aplicadas a cada database proprietário.
 
@@ -1060,7 +996,7 @@ Os projetos de teste de integração usam Testcontainers.MySql 4.17.0, portanto 
 
 ### Docker e etapa futura
 - [ ] Compose individual conferido; redes e dependências compreendidas.
-- [ ] TLS/SAN/CA, namespaces, Secrets, imagens kind e migrations preparados antes do startup dos Deployments.
+- [ ] TLS/SAN/CA, namespaces, Secrets, imagens de API e migration carregadas no kind; os dois Jobs concluídos antes do startup dos Deployments.
 - [ ] Istio preparado com versões/recursos de tráfego ainda a definir; nenhum roteamento versionado presumido.
 
 ## Resumo da inspeção e entrega
@@ -1069,7 +1005,7 @@ Os projetos de teste de integração usam Testcontainers.MySql 4.17.0, portanto 
 - **Bancos:** MySQL 8.4 `identidade` e MySQL 8.4 `usuarios`, isolados; nenhum banco para Gateway.
 - **Dependências externas necessárias:** duas instâncias MySQL lógicas (mesma instância física é possível com isolamento); nenhuma dependência RabbitMQ/Redis/S3 implementada para o fluxo documentado.
 - **Materiais externos:** preserve HMAC, PFX de Data Protection e chaves RSA/JWT existentes; gere apenas CA e certificados TLS próprios do laboratório, separados dos materiais criptográficos de negócio. Usuarios recebe somente JWKS público.
-- **Ordem:** MySQL → databases/migrations → segredos/configuração → Identidade → validar JWKS → Usuarios → validar integração/Outbox → Gateway → testes HTTP completos.
+- **Ordem Kubernetes:** Secrets → StatefulSets MySQL vazios → Jobs de migration no cluster → Deployments Identidade/Usuarios/Gateway → validar JWKS, integração/Outbox e testes HTTP completos.
 - **Decisões Kubernetes:** namespaces `gateway`, `identidade`, `usuarios`; HTTPS interno com CA confiável; dois MySQL/PVCs isolados; imagens locais kind `cadastro-seguro/<serviço>:local`.
 - **Validação desta entrega:** renders Kustomize para cada serviço, composição e overlay kind concluíram; `git diff --check` passou considerando CRLF do workspace. Nenhum `kubectl apply`, build, banco, migration, container ou teste funcional foi executado.
 - **Documentação atualizada:** este guia e os guias operacionais Kubernetes dos três serviços.

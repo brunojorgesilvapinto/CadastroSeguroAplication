@@ -1,0 +1,57 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrar-schema
+  namespace: identidade
+  labels:
+    app.kubernetes.io/name: identidade-migrations
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: identidade-migrations
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        fsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migracoes
+          image: cadastro-seguro/identidade-migracoes:local
+          imagePullPolicy: Never
+          env:
+            - name: ConnectionStrings__Identidade
+              valueFrom:
+                secretKeyRef:
+                  name: identidade-conexao-mysql
+                  key: cadeia-conexao
+            - name: DOTNET_CLI_HOME
+              value: /tmp/dotnet-home
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: temporarios
+              mountPath: /tmp
+      volumes:
+        - name: temporarios
+          emptyDir:
+            sizeLimit: 128Mi
