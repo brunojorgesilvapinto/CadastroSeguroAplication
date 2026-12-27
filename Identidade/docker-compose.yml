@@ -1,0 +1,77 @@
+services:
+  mysql-identidade:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: identidade
+      MYSQL_USER: ${MYSQL_USER:?Defina MYSQL_USER fora do repositório}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Defina MYSQL_PASSWORD fora do repositório}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Defina MYSQL_ROOT_PASSWORD fora do repositório}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT_HOST:-13306}:3306"
+    volumes:
+      - dados-mysql-identidade:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping --host=127.0.0.1 --user=root --password=\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - rede-identidade
+
+  api-identidade:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      mysql-identidade:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: 8080
+      AllowedHosts: "${IDENTIDADE_ALLOWED_HOSTS:-localhost;127.0.0.1}"
+      ConnectionStrings__Identidade: "Server=mysql-identidade;Port=3306;Database=identidade;User=${MYSQL_USER:?Defina MYSQL_USER};Password=${MYSQL_PASSWORD:?Defina MYSQL_PASSWORD}"
+      Seguranca__ImpressaoDigital__ChaveBase64: ${IDENTIDADE_IMPRESSAO_DIGITAL_CHAVE:?Defina a chave HMAC externa}
+      ProtecaoDados__NomeAplicacao: Identidade
+      ProtecaoDados__Certificado__Caminho: /run/secrets/certificado-protecao.pfx
+      ProtecaoDados__Certificado__Senha: ${IDENTIDADE_CERTIFICADO_PROTECAO_SENHA:?Defina a senha externa do certificado}
+      Usuarios__EnderecoBase: ${USUARIOS_ENDERECO_BASE:?Defina a URL da API de Usuários}
+      Usuarios__Autenticacao__Emissor: ${USUARIOS_EMISSOR:?Defina o emissor de serviço}
+      Usuarios__Autenticacao__Audiencia: ${USUARIOS_AUDIENCIA:?Defina a audiência}
+      Usuarios__Autenticacao__ClienteId: ${USUARIOS_CLIENTE_ID:?Defina o identificador do serviço}
+      Usuarios__Autenticacao__ChavePrivada__CaminhoArquivo: /run/secrets/chave-servico-usuarios.pem
+      Usuarios__Autenticacao__ChavePrivada__Kid: ${USUARIOS_CHAVE_SERVICO_KID:?Defina o kid da chave de serviço}
+      Autenticacao__TokenAcesso__ChavePrivada__CaminhoArquivo: /run/secrets/chave-token-acesso.pem
+      Autenticacao__TokenAcesso__ChavePrivada__Kid: ${IDENTIDADE_TOKEN_ACESSO_KID:?Defina o kid do JWT de acesso}
+    ports:
+      - "${IDENTIDADE_PORTA_HOST:-8080}:8080"
+    secrets:
+      - source: certificado-protecao
+        target: certificado-protecao.pfx
+      - source: chave-servico-usuarios
+        target: chave-servico-usuarios.pem
+      - source: chave-token-acesso
+        target: chave-token-acesso.pem
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health/live"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    networks:
+      - rede-identidade
+
+volumes:
+  dados-mysql-identidade:
+
+secrets:
+  certificado-protecao:
+    file: ${IDENTIDADE_CERTIFICADO_PROTECAO_ARQUIVO:?Defina o caminho externo do PFX}
+  chave-servico-usuarios:
+    file: ${IDENTIDADE_CHAVE_SERVICO_USUARIOS_ARQUIVO:?Defina o PEM privado externo do JWT serviço}
+  chave-token-acesso:
+    file: ${IDENTIDADE_CHAVE_TOKEN_ACESSO_ARQUIVO:?Defina o PEM privado externo do JWT de acesso}
+
+networks:
+  rede-identidade:
+    driver: bridge
