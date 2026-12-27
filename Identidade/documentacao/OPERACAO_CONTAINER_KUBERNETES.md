@@ -76,7 +76,7 @@ dotnet ef database update --project codigo-fonte/Identidade.Infraestrutura/Ident
 
 Os manifestos atuais mantêm Identidade em namespace próprio, MySQL independente (StatefulSet/PVC) e Service HTTPS `identidade-api:443`. A integração direta usa `https://usuarios-api.usuarios.svc.cluster.local/`; JWKS também é servido somente por HTTPS, e Usuarios confia na CA montada no Pod. Migrations não são executadas no startup da API; são aplicadas pelo Job Kubernetes antes do Deployment.
 
-O runbook principal está em [GUIA_EXECUCAO_COMPLETA.md](../../GUIA_EXECUCAO_COMPLETA.md), seção 11. Ele documenta SAN/CA, Secrets, criação de MySQL vazio no cluster e execução do Job `migration-job.yaml` usando a imagem `cadastro-seguro/identidade-migracoes:local`. O Job consome a connection string do Secret e aplica as migrations versionadas sem depender de banco, dump ou volume local. O PFX TLS é separado do certificado de Data Protection e os PEMs privados existentes permanecem externos.
+O runbook principal está em [GUIA_EXECUCAO_COMPLETA.md](../../GUIA_EXECUCAO_COMPLETA.md), seção 11. Ele documenta SAN/CA, Secrets, criação de MySQL vazio no cluster e execução do Job `migration-job.yaml` usando a imagem `cadastro-seguro/identidade-migracoes:local`. O bootstrap `scripts/kubernetes/Initialize-KindSecrets.ps1` gera credenciais, HMAC, chaves RS256, PFX de Data Protection, CA e TLS exclusivos do cluster. Não reutiliza os materiais da execução local. A chave privada da CA e os materiais privados permanecem em pasta externa protegida; somente os Secrets necessários são distribuídos aos namespaces. O Job consome a connection string do Secret e aplica as migrations versionadas sem depender de banco, dump ou volume local.
 
 Renderize sem aplicar:
 
