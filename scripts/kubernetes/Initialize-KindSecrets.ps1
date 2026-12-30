@@ -7,8 +7,23 @@ $secretDirectory = Join-Path $env:LOCALAPPDATA 'AplicacaoCadastro\kubernetes-seg
 
 function Invoke-OpenSsl {
     param([Parameter(Mandatory=$true)][string[]]$Arguments)
-    $output = & openssl @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "OpenSSL falhou: $($output -join [Environment]::NewLine)" }
+
+    # PowerShell 5.1 pode tratar o stderr de executaveis nativos como erro
+    # terminante quando ErrorActionPreference = Stop, mesmo com exit code 0.
+    $erroAnterior = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+
+    try {
+        $output = & openssl @Arguments 2>&1
+        $codigoSaida = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $erroAnterior
+    }
+
+    if ($codigoSaida -ne 0) {
+        throw "OpenSSL falhou (codigo de saida: $codigoSaida)."
+    }
 }
 
 function Write-SecretFile {
