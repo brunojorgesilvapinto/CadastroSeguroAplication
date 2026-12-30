@@ -279,9 +279,9 @@ As imagens usam tags locais e `imagePullPolicy: Never`; não são enviadas a um 
 
 Volte à raiz do repositório (os builds anteriores mudaram o diretório atual):
 
-\`\`\`powershell
+```powershell
 Set-Location 'C:\\Dev\\AplicacaoCadastro'
-\`\`\`
+```
 
 Com o contexto correto e os Secrets existentes, aplique somente os manifestos MySQL:
 
