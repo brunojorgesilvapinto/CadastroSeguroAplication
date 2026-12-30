@@ -226,7 +226,7 @@ kubectl get nodes
 kubectl get storageclass
 ```
 
-O contexto esperado é `kind-cadastro-lab`. Os StatefulSets MySQL deste repositório exigem uma StorageClass chamada **`standard`**, provisionada pelo driver `rancher.io/local-path`, com `WaitForFirstConsumer`. No ambiente de laboratório validado, essa classe já existe e é a padrão. Se ela não existir na máquina nova, pare aqui e configure um provisionador de volumes compatível com kind e uma classe com esse nome antes de prosseguir; não tente iniciar MySQL com PVC pendente. Os manifestos que definem esse requisito são `Identidade/manifestos/kubernetes/mysql.yaml` e `Usuarios/manifestos/kubernetes/mysql.yaml`.
+O contexto esperado é `kind-cadastro-lab`. Os StatefulSets MySQL deste repositório exigem uma StorageClass chamada **`standard`**, provisionada pelo driver `rancher.io/local-path`, com `WaitForFirstConsumer`. No ambiente de laboratório validado, essa classe já existe e é a padrão. Se ela não existir na máquina nova, pare aqui e siga a [documentação do provisionador Rancher local-path](https://github.com/rancher/local-path-provisioner#deployment). A instalação padrão desse projeto pode criar uma classe chamada `local-path`; neste repositório, a classe consumida pelos manifestos deve se chamar `standard`, mantendo o provisionador `rancher.io/local-path` e o modo `WaitForFirstConsumer`. Só prossiga depois de confirmar a classe e a capacidade de provisionar PVCs; não tente iniciar MySQL com PVC pendente. Os manifestos que definem esse requisito são `Identidade/manifestos/kubernetes/mysql.yaml` e `Usuarios/manifestos/kubernetes/mysql.yaml`.
 
 ### Etapa 3 — Gerar segredos exclusivos do cluster
 
