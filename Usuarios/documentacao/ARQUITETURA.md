@@ -18,11 +18,11 @@ O sistema possui três aplicações independentes:
 
 | Aplicação | Responsabilidade |
 |---|---|
-| Intermediário | Receber tráfego externo e encaminhá-lo às APIs internas por meio de ASP.NET Core e YARP. |
+| Gateway | Receber tráfego externo e encaminhá-lo às APIs internas por meio de ASP.NET Core e YARP. |
 | Identidade | Cadastrar identidades, gerenciar credenciais, autenticar e emitir/renovar tokens. Orquestra por HTTP a criação do perfil. |
 | Usuários | Ser a autoridade de leitura e escrita dos perfis e dos dados cadastrais aprovados. |
 
-Cada aplicação tem solução, ciclo de desenvolvimento, testes, implantação e propriedade de dados próprios. As aplicações podem usar a mesma instância física MySQL, mas cada uma usa banco lógico independente. Não compartilham tabelas, contexto EF Core, migrations ou consultas. Nenhum serviço, inclusive o Intermediário, consulta diretamente o banco de Usuários: o acesso ocorre por contratos HTTP versionados.
+Cada aplicação tem solução, ciclo de desenvolvimento, testes, implantação e propriedade de dados próprios. As aplicações podem usar a mesma instância física MySQL, mas cada uma usa banco lógico independente. Não compartilham tabelas, contexto EF Core, migrations ou consultas. Nenhum serviço, inclusive o Gateway, consulta diretamente o banco de Usuários: o acesso ocorre por contratos HTTP versionados.
 
 A API de Usuários não armazena senhas, hashes de senha, tokens de acesso ou de renovação, nem dados que pertencem exclusivamente à Identidade.
 
@@ -40,7 +40,7 @@ Não se propõe adicionar broker, cache distribuído, biblioteca de validação,
 Cliente externo
     |
     v
-Intermediário (YARP) -----> API de Usuários (HTTP versionado)
+Gateway (YARP) -----> API de Usuários (HTTP versionado)
                                   |       ^
                                   |       | JWKS: /.well-known/jwks.json
                                   v       |
@@ -211,7 +211,7 @@ Uma futura rota candidata é `GET /api/v1/usuarios/{identidadeId}`; a escolha de
 | Sucesso | `200 OK` com somente os campos cadastrais aprovados; `404 Not Found` quando inexistente, sem expor informação de outras identidades. |
 | Erros | `400` para formato inválido; `401` sem autenticação; `403` sem autorização; falhas internas sem detalhes sensíveis. |
 
-Antes de qualquer implementação futura, definir campos retornados, autenticação do usuário, autorização por propriedade do recurso e proteção contra enumeração. O usuário não pode consultar o perfil de outra pessoa apenas por conhecer `IdentidadeId`. O Intermediário não substitui a autorização na API.
+Antes de qualquer implementação futura, definir campos retornados, autenticação do usuário, autorização por propriedade do recurso e proteção contra enumeração. O usuário não pode consultar o perfil de outra pessoa apenas por conhecer `IdentidadeId`. O Gateway não substitui a autorização na API.
 
 ### 9.3 Atualização de perfil — fora do escopo inicial
 
@@ -327,11 +327,11 @@ O mapeamento da integração de criação é o estabelecido na seção 9.1 e nã
 ## 15. Segurança
 
 - HTTPS fora de desenvolvimento local; HTTP local só com opt-in explícito e destino loopback, seguindo a restrição já adotada pela integração da Identidade.
-- A API valida autenticação e autorização localmente; não confia apenas no fato de a requisição passar pelo Intermediário. A criação inicial é exclusiva do cliente de serviço autorizado e de `perfis:criar`.
+- A API valida autenticação e autorização localmente; não confia apenas no fato de a requisição passar pelo Gateway. A criação inicial é exclusiva do cliente de serviço autorizado e de `perfis:criar`.
 - Consulta e atualização de perfil ficam fora do escopo inicial. Não habilitar rotas futuras antes de definir autenticação de usuário, autorização por propriedade do recurso e campos permitidos. Conhecer `IdentidadeId` não autoriza ler ou alterar o perfil de outra pessoa.
 - Validar e autorizar cada endpoint; separar política de serviço e de usuário final.
 - Configurar `AllowedHosts` e proxies confiáveis; só confiar em headers encaminhados de peers configurados.
-- Limitar tamanho de corpo e validar identificadores e cabeçalhos para reduzir abuso. Definir limites de taxa com o Intermediário e/ou na API após avaliar a política distribuída; não assumir limite local como proteção global entre réplicas.
+- Limitar tamanho de corpo e validar identificadores e cabeçalhos para reduzir abuso. Definir limites de taxa com o Gateway e/ou na API após avaliar a política distribuída; não assumir limite local como proteção global entre réplicas.
 - Segredos, certificados e configurações de conexão fora do código e de arquivos versionados; imagens/container não incluem segredos.
 - Não expor detalhes internos em HTTP, logs, verificações de saúde ou OpenAPI de produção.
 - Aplicar privilégio mínimo às credenciais de banco e separar bancos lógicos; backups e acesso operacional respeitam a propriedade dos dados.
@@ -351,7 +351,7 @@ O mapeamento da integração de criação é o estabelecido na seção 9.1 e nã
 
 ## 17. Docker e implantação
 
-A API será implantável independentemente da Identidade e do Intermediário. A proposta segue o padrão já usado no serviço existente: Dockerfile multi-stage para .NET 10, imagem de runtime mínima, execução sem privilégios e sem segredos embutidos; Docker Compose próprio para desenvolvimento local com banco lógico/volume de Usuários separado. O Compose de Usuários não deve iniciar outros microsserviços como dependência obrigatória.
+A API será implantável independentemente da Identidade e do Gateway. A proposta segue o padrão já usado no serviço existente: Dockerfile multi-stage para .NET 10, imagem de runtime mínima, execução sem privilégios e sem segredos embutidos; Docker Compose próprio para desenvolvimento local com banco lógico/volume de Usuários separado. O Compose de Usuários não deve iniciar outros microsserviços como dependência obrigatória.
 
 Em Kubernetes, implantação, recurso `Service`, verificações de integridade, recursos computacionais e configuração pertencem aos manifestos próprios de Usuários. MySQL pode permanecer externo ao pod/cluster. Réplicas compartilham apenas o banco lógico de Usuários e dependências de chave públicas necessárias; não dependem de estado idempotente em memória. Segredos são provisionados pelo ambiente e não versionados. Migrations são executadas por processo/etapa controlada antes de disponibilizar a nova versão, não por todas as réplicas na inicialização.
 
@@ -376,7 +376,7 @@ Esta seção separa fatos do projeto/código, requisitos explicitamente determin
 
 ### A. Decisões estabelecidas pelo projeto, contrato atual ou requisitos explícitos desta revisão
 
-- Três aplicações independentes — Intermediário, Identidade e Usuários —, cada qual dona exclusiva dos próprios dados; a comunicação entre Identidade e Usuários ocorre por HTTP, sem compartilhamento de tabelas ou consultas diretas entre bancos.
+- Três aplicações independentes — Gateway, Identidade e Usuários —, cada qual dona exclusiva dos próprios dados; a comunicação entre Identidade e Usuários ocorre por HTTP, sem compartilhamento de tabelas ou consultas diretas entre bancos.
 - C#, .NET 10 LTS, ASP.NET Core Web API, MySQL, Entity Framework Core e Clean Architecture; cada API tem solução e ciclo de implantação próprios.
 - O ponto de integração é `POST /api/v1/usuarios`, com `IdentidadeId` como único campo de negócio e `Idempotency-Key` associado ao identificador estável do evento Outbox. Um perfil por identidade e a restrição de unicidade de `IdentidadeId` no banco são requisitos. O emissor atual serializa o corpo com somente `IdentidadeId` e forma a chave com `Guid.ToString("D")`; a forma D é comportamento observado do código, ainda não uma exigência formal do contrato.
 - A Identidade persiste identidade, registro de idempotência, reserva da chave e evento Outbox na mesma transação local e chama Usuários por HTTP. Não há transação distribuída. O cliente HTTP atual não faz tentativas próprias, usa timeout inicial de 10 segundos e propaga `Retry-After` quando recebido.
@@ -461,4 +461,4 @@ Os testes atuais confirmam esses limites: os testes da Identidade `TestesIntegra
 
 O repositório de disponibilidade da Identidade implementa `CanConnectAsync` e `GetPendingMigrationsAsync`; essa verificação não detecta por si só uma tabela/coluna removida manualmente se o histórico ainda indicar todas as migrations aplicadas. A prontidão de Usuários complementa isso com verificação de metadados no repositório (D027). O contrato HTTP entre os processos não foi exercitado ponta a ponta nesta execução: os testes da Identidade usam handler substituto e os testes HTTP de Usuários usam um provedor JWKS de teste; o processo/ambiente real da Identidade não estava provisionado para o endpoint local. Essa limitação não altera a avaliação separada do emissor e do consumidor. Também não foi encontrado fluxo de reprocessamento de eventos já em `RevisaoNecessaria` na Identidade.
 
-O Intermediário continua responsável pelo roteamento; Identidade permanece dona das identidades e credenciais; Usuários é dona dos perfis. Nenhum acesso direto a banco de outro microsserviço é introduzido.
+O Gateway continua responsável pelo roteamento; Identidade permanece dona das identidades e credenciais; Usuários é dona dos perfis. Nenhum acesso direto a banco de outro microsserviço é introduzido.

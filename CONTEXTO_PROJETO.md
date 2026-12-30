@@ -10,7 +10,7 @@ O idioma oficial de todo o projeto é o português brasileiro (pt-BR). Todo cód
 
 A solução contém três aplicações independentes:
 
-### Intermediário
+### Gateway
 
 Recebe requisições externas, encaminha-as aos microsserviços e centraliza o roteamento. Poderá evoluir com políticas de autenticação, limitação de requisições e outras responsabilidades de infraestrutura.
 
@@ -43,7 +43,7 @@ Tecnologias adicionais exigem justificativa e aprovação antes de serem introdu
 
 Cada aplicação possui solução e ciclo de desenvolvimento independentes. A estrutura de diretórios de alto nível é:
 
-- `Intermediario/`
+- `Gateway/`
 - `Identidade/`
 - `Usuarios/`
 

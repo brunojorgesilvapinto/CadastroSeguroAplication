@@ -15,7 +15,7 @@ O Gateway não é uma API de negócio nem um serviço de identidade. Não cadast
 - Na auditoria arquitetural inicial, `Gateway/` continha somente documentação. A solução e artefatos de execução são criados nesta implementação autorizada.
 - Não foram encontrados `AGENTS.md` ou instruções Copilot aplicáveis ao Gateway ou compartilhadas na raiz. Existe instrução em `Identidade/.github/`, mas seu escopo é a API de Identidade; ela foi lida como referência, não é uma instrução local do Gateway.
 - Não havia `Gateway/documentacao/` nem `ARQUITETURA.md` para revisão incremental. Este documento é a primeira versão.
-- O nome atual da aplicação e do diretório físico é `Gateway/`. `Intermediario` é apenas a nomenclatura histórica ainda presente em `CONTEXTO_PROJETO.md` e em referências dos microsserviços. Não renomear automaticamente nem recriar diretórios `Intermediario/` ou `Gateway/`. A atualização do contexto compartilhado fica como pendência futura, fora deste escopo.
+- O nome oficial da aplicação e do diretório físico é `Gateway/`; a estrutura e as referências documentais do repositório devem usar essa nomenclatura.
 - Documentação lida: [`CONTEXTO_PROJETO.md`](../../CONTEXTO_PROJETO.md); [`Identidade/.github/copilot-instructions.md`](../../Identidade/.github/copilot-instructions.md); [arquitetura](../../Identidade/documentacao/ARQUITETURA.md), [plano](../../Identidade/documentacao/PLANO_IMPLEMENTACAO_1.md), [operação de container/Kubernetes](../../Identidade/documentacao/OPERACAO_CONTAINER_KUBERNETES.md), [decisões](../../Identidade/documentacao/DECISOES_TOMADAS_PELO_LUNA_NA_IMPLEMENTACAO.md); [arquitetura](../../Usuarios/documentacao/ARQUITETURA.md), [plano](../../Usuarios/documentacao/PLANO_IMPLEMENTACAO_1.md), [operação de container](../../Usuarios/documentacao/OPERACAO_CONTAINER.md), [decisões](../../Usuarios/documentacao/DECISOES_TOMADAS_IMPLEMENTACAO_1.md).
 - Fontes de serviço inspecionadas: [CadastrosController.cs](../../Identidade/codigo-fonte/Identidade.API/Controladores/CadastrosController.cs), [AutenticacaoController.cs](../../Identidade/codigo-fonte/Identidade.API/Controladores/AutenticacaoController.cs), [ChavesPublicasController.cs](../../Identidade/codigo-fonte/Identidade.API/Controladores/ChavesPublicasController.cs), [Inicializacao.cs](../../Identidade/codigo-fonte/Identidade.API/Inicializacao.cs), [IntegracaoHttpUsuarios.cs](../../Identidade/codigo-fonte/Identidade.Infraestrutura/IntegracaoHttpUsuarios.cs), [TestesIntegracaoHttpUsuarios.cs](../../Identidade/testes/Identidade.Infraestrutura.Testes/TestesIntegracaoHttpUsuarios.cs), [ControladorUsuarios.cs](../../Usuarios/codigo-fonte/Usuarios.API/Controladores/ControladorUsuarios.cs), [Program.cs](../../Usuarios/codigo-fonte/Usuarios.API/Program.cs), [ManipuladorAutenticacaoServico.cs](../../Usuarios/codigo-fonte/Usuarios.API/Seguranca/ManipuladorAutenticacaoServico.cs) e [ServicoConsultaChavesPublicas.cs](../../Usuarios/codigo-fonte/Usuarios.Infraestrutura/Seguranca/ServicoConsultaChavesPublicas.cs).
 - Também foram inspecionados os `appsettings`, projetos `.csproj`, Dockerfiles, Compose e Services/Deployments/ConfigMaps Kubernetes relevantes de Identidade e Usuários. Nenhum arquivo desses serviços foi alterado.
@@ -26,7 +26,7 @@ O Gateway não é uma API de negócio nem um serviço de identidade. Não cadast
 
 As decisões abaixo vêm do contexto do projeto, dos contratos documentados ou dos requisitos desta revisão; não dependem de decisões novas do Gateway:
 
-1. O sistema tem três aplicações independentes, com responsabilidade, testes, implantação e ciclo de vida próprios: Gateway, Identidade e Usuários. O nome atual é Gateway; `Intermediario` é histórico.
+1. O sistema tem três aplicações independentes, com responsabilidade, testes, implantação e ciclo de vida próprios: Gateway, Identidade e Usuários.
 2. O Gateway recebe tráfego externo e encaminha-o às APIs internas com ASP.NET Core, YARP e .NET 10.
 3. Identidade é dona de cadastro de identidade, credenciais, autenticação e tokens. Usuários é dono dos perfis. Cada serviço é dono exclusivo do seu banco; Gateway não acessa nenhum banco.
 4. Nenhum serviço pode considerar autorização comprovada apenas porque a requisição atravessou o Gateway. Os serviços de destino continuam validando sua própria autenticação, autorização e regras.
@@ -205,7 +205,7 @@ As decisões G1–G10 foram tomadas conforme a solicitação e registradas com a
 
 ## 15. Questões técnicas e riscos ainda abertos
 
-1. `CONTEXTO_PROJETO.md` ainda usa `Intermediario`; o nome/diretório atual é `Gateway`. O contexto compartilhado não foi alterado e precisa ser atualizado separadamente.
+1. `CONTEXTO_PROJETO.md` e os documentos dos serviços usam a nomenclatura oficial `Gateway` para a aplicação de entrada HTTP.
 2. Identidade Kubernetes só expõe HTTP interno; o tráfego do Gateway até esse Service não será criptografado nesta implantação de referência. Não há Ingress/TLS disponível, portanto não publicar externamente nem declarar pronto para produção.
 3. A API de Identidade não estava executando no ambiente; não foi possível fazer teste real das cinco rotas pelo Gateway.
 4. Usuários estava ativo e seus GETs reais de saúde responderam 200; nenhum POST de criação real foi enviado por exigir JWT de serviço e modificar dados.

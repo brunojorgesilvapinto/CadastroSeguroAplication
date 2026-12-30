@@ -2,7 +2,7 @@
 
 > **Estado:** implementação concluída e validada até os limites externos registrados nesta documentação. As decisões tomadas estão em [DECISOES_TOMADAS_IMPLEMENTACAO_1.md](./DECISOES_TOMADAS_IMPLEMENTACAO_1.md).
 >
-> O nome atual da aplicação e do diretório existente é `Gateway`. Não renomear nem recriar diretórios por causa da referência histórica `Intermediario`.
+ > O nome oficial da aplicação e do diretório existente é `Gateway/`; manter essa nomenclatura em código, manifestos e documentação.
 
 ## 1. Objetivo e escopo
 
@@ -42,7 +42,7 @@ Identidade implementa os cinco contratos externos e a Outbox chama Usuários dir
 
 - **Objetivo:** criar a estrutura mínima e provar execução local antes de incluir o proxy.
 - **Escopo:** solução .NET 10, host ASP.NET Core e projeto de teste; sem YARP, rotas, serviços de negócio, banco ou acesso a outros serviços.
-- **Dependências:** execução autorizada e SDK .NET 10 disponível. A pasta `Gateway/` já existe e é o diretório de trabalho; não criar `Intermediario/` nem renomear diretórios.
+- **Dependências:** execução autorizada e SDK .NET 10 disponível. A pasta `Gateway/` já existe e é o diretório de trabalho.
 - **Arquivos/projetos potencialmente envolvidos:** `Gateway.sln`; `codigo-fonte/Gateway.API/`; `testes/Gateway.API.Testes/`; configuração mínima de desenvolvimento somente se necessária à execução local.
 - **Implementações previstas:** criar host Web mínimo em .NET 10 e teste de inicialização; manter nomes próprios em português e dependências apenas do framework.
 - **Regras arquiteturais:** não criar camadas de negócio, Controller/Service/Repository, banco, migrations, endpoints da Identidade ou credenciais. Não instalar pacote YARP nesta etapa.

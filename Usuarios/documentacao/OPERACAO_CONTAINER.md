@@ -47,7 +47,7 @@ O endpoint de criação exige JWT de serviço válido; não incluir token verdad
 
 ## Limites operacionais
 
-- Compose não inicia Identidade nem Intermediário.
+- Compose não inicia Identidade nem Gateway.
 - Em Production, `AllowedHosts` específico é obrigatório; forwarded headers só são confiáveis para os peers/CIDRs configurados.
 - JWKS indisponível não altera probes nem reinicia container/pod. Requisições sem chave confiável recebem falha transitória `503` e `Retry-After`.
 - Não introduza secrets reais no build context; `.dockerignore` exclui `.env`, PEM, certificados, arquivos de chave e saídas de build.

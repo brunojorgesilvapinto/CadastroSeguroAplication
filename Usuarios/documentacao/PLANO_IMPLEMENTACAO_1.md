@@ -222,7 +222,7 @@ As etapas abaixo são apresentadas em ordem de entrega. Algumas podem avançar e
 
 **Implementação:**
 - Criar Dockerfile multi-stage para .NET 10, execução sem privilégios e sem arquivos/segredos de desenvolvimento na imagem.
-- Criar Docker Compose exclusivo de Usuários com MySQL/banco lógico e volume de Usuários isolados; não iniciar Identidade ou Intermediário como dependências obrigatórias.
+- Criar Docker Compose exclusivo de Usuários com MySQL/banco lógico e volume de Usuários isolados; não iniciar Identidade ou Gateway como dependências obrigatórias.
 - Externalizar conexão, emissor/audiência/cliente e endereço JWKS; valores de teste isolados e não versionados.
 - Executar migrations por operação explícita controlada, não automaticamente em cada inicialização da API.
 
