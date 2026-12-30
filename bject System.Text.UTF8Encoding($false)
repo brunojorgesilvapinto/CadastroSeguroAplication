@@ -1,40 +1,0 @@
-[1mdiff --git a/Identidade/manifestos/kubernetes/mysql.yaml b/Identidade/manifestos/kubernetes/mysql.yaml[m
-[1mindex 72b5eb7..24001f8 100644[m
-[1m--- a/Identidade/manifestos/kubernetes/mysql.yaml[m
-[1m+++ b/Identidade/manifestos/kubernetes/mysql.yaml[m
-[36m@@ -1,4 +1,4 @@[m
-[31m-apiVersion: v1[m
-[32m+[m[32m﻿apiVersion: v1[m[41m[m
- kind: Service[m
- metadata:[m
-   name: mysql-headless[m
-[36m@@ -107,7 +107,8 @@[m [mspec:[m
-       spec:[m
-         accessModes:[m
-           - ReadWriteOnce[m
-[31m-        storageClassName: local-path[m
-[32m+[m[32m        storageClassName: standard[m[41m[m
-         resources:[m
-           requests:[m
-             storage: 5Gi[m
-[41m+[m
-[1mdiff --git a/Usuarios/manifestos/kubernetes/mysql.yaml b/Usuarios/manifestos/kubernetes/mysql.yaml[m
-[1mindex 86cba22..797f58f 100644[m
-[1m--- a/Usuarios/manifestos/kubernetes/mysql.yaml[m
-[1m+++ b/Usuarios/manifestos/kubernetes/mysql.yaml[m
-[36m@@ -1,4 +1,4 @@[m
-[31m-apiVersion: v1[m
-[32m+[m[32m﻿apiVersion: v1[m[41m[m
- kind: Service[m
- metadata:[m
-   name: mysql-headless[m
-[36m@@ -107,7 +107,8 @@[m [mspec:[m
-       spec:[m
-         accessModes:[m
-           - ReadWriteOnce[m
-[31m-        storageClassName: local-path[m
-[32m+[m[32m        storageClassName: standard[m[41m[m
-         resources:[m
-           requests:[m
-             storage: 5Gi[m
-[41m+[m
