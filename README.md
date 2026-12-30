@@ -277,6 +277,12 @@ As imagens usam tags locais e `imagePullPolicy: Never`; não são enviadas a um 
 
 ### Etapa 6 — Criar bancos e PVCs
 
+Volte à raiz do repositório (os builds anteriores mudaram o diretório atual):
+
+\`\`\`powershell
+Set-Location 'C:\\Dev\\AplicacaoCadastro'
+\`\`\`
+
 Com o contexto correto e os Secrets existentes, aplique somente os manifestos MySQL:
 
 ```powershell
