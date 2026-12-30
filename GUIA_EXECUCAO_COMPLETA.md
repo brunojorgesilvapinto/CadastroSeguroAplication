@@ -542,7 +542,7 @@ O runbook abaixo instala a aplicação do zero no laboratório `kind`. Os manife
 
 ### 11.1. Arquitetura e Kustomize
 
-Cada serviço permanece independente e tem namespace próprio: `gateway`, `identidade` e `usuarios`. Gateway não possui banco. Identidade e Usuarios têm StatefulSet MySQL, Service e PVC independentes em seus namespaces. O PVC `standard` é apropriado ao laboratório kind; os dados ficam nos nós Docker do kind e não sobrevivem à remoção do cluster, portanto mantenha backup externo dos dados do próprio cluster conforme a política do ambiente. A instalação inicial não depende de containers, volumes, dumps ou dados locais.
+Cada serviço permanece independente e tem namespace próprio: `gateway`, `identidade` e `usuarios`. Gateway não possui banco. Identidade e Usuarios têm StatefulSet MySQL, Service e PVC independentes em seus namespaces. Os PVCs usam a StorageClass `standard`, com provisionador `rancher.io/local-path` e modo de vínculo `WaitForFirstConsumer` no laboratório validado. Os dados ficam nos nós Docker do kind e não sobrevivem à remoção do cluster, portanto mantenha backup externo dos dados do próprio cluster conforme a política do ambiente. A instalação inicial não depende de containers, volumes, dumps ou dados locais.
 
 Os três Services de APIs atendem **somente HTTPS** na porta 443 → container 8443. A Identidade chama Usuarios em `https://usuarios-api.usuarios.svc.cluster.local/`; Usuarios busca JWKS em `https://identidade-api.identidade.svc.cluster.local/.well-known/jwks.json`; YARP chama Identidade em `https://identidade-api.identidade.svc.cluster.local/`. Certificados de servidor têm SAN para esses FQDNs e a CA do laboratório é montada como confiável em cada consumidor (`SSL_CERT_FILE`). Validação TLS permanece habilitada. `AllowedHosts` e Host das probes usam os DNS dos Services; se houver host público/Ingress, inclua-o por overlay e mantenha a lista específica.
 
@@ -563,7 +563,7 @@ Os overlays herdam os manifestos-base e podem usar `patches` para hostnames, ré
 
 #### 1. Pré-requisitos
 
-Instale Docker Desktop com suporte a kind, `kind`, `kubectl`, OpenSSL e um cliente `docker`. O SDK .NET 10 e `dotnet-ef` 10.0.12 são necessários apenas durante o build das imagens de migration, não para executar os Jobs no cluster. Para criar o PVC, o cluster precisa de StorageClass `standard` provisionada por um provisioner compatível com kind. Revise e instale o provisioner aprovado para o ambiente; os manifestos não instalam componentes de infraestrutura de terceiros.
+Instale Docker Desktop com suporte a kind, `kind`, `kubectl`, OpenSSL e um cliente `docker`. O SDK .NET 10 e `dotnet-ef` 10.0.12 são necessários apenas durante o build das imagens de migration, não para executar os Jobs no cluster. Para criar o PVC, o cluster precisa de StorageClass `standard`, com provisionador `rancher.io/local-path` e modo `WaitForFirstConsumer`, ou configuração equivalente explicitamente validada. No laboratório validado, essa classe já existe e é a padrão. Se estiver ausente, instale/configure um provisionador compatível com kind e crie a classe com o nome `standard` antes de prosseguir; os manifestos não instalam componentes de infraestrutura de terceiros.
 
 #### 2. Verificar kind e kubectl
 
@@ -625,7 +625,7 @@ kubectl get secrets -n usuarios
 kubectl get storageclass
 ```
 
-A StorageClass standard precisa estar provisionada por um provisionador compatível com kind antes de criar os PVCs. Não prossiga com os StatefulSets se ela não existir. Não use kubectl get secret -o yaml nem imprima os valores dos Secrets.
+A StorageClass `standard` precisa estar provisionada pelo driver `rancher.io/local-path` (ou configuração equivalente validada) antes de criar os PVCs. No laboratório validado, o modo de vínculo é `WaitForFirstConsumer`. Não prossiga com os StatefulSets se a classe não existir ou não conseguir provisionar volumes. Não use kubectl get secret -o yaml nem imprima os valores dos Secrets.
 
 #### 6. Construir as imagens locais
 
@@ -660,7 +660,7 @@ Após reconstruir uma imagem com a mesma tag, carregue-a novamente e reinicie so
 
 #### 8. Aplicar namespaces e bancos
 
-Secrets e a StorageClass `standard` devem existir antes dos StatefulSets. Aplique a infraestrutura de dados sem iniciar as APIs:
+Secrets e a StorageClass `standard` (provisionador `rancher.io/local-path`) devem existir antes dos StatefulSets. Aplique a infraestrutura de dados sem iniciar as APIs:
 
 ```powershell
 Set-Location 'C:\Dev\AplicacaoCadastro'
